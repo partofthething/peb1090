@@ -21,6 +21,11 @@ EARTH_RADIUS_M = 6371000.0
 AIRLINES = ["UAL", "ASA", "DAL", "AAL", "SWA", "JBU", "QXE", "FDX", "UPS"]
 TYPES = ["B738", "A320", "B739", "A321", "E75L", "B77W", "A319", "CRJ9", "B763"]
 
+# Roughly one aircraft in six, so the helicopter glyph is easy to spot.
+HELICOPTER_SHARE = 6
+HELICOPTER_TYPES = ["EC35", "R44", "AS50", "B06", "S76", "H60"]
+HELICOPTER_CALLSIGNS = ["N911MD", "LIFEFL1", "N4RC", "STAR2", "N58PD", "COPTER5"]
+
 
 class Aircraft:
     """One aircraft flying a straight line at a constant altitude."""
@@ -33,9 +38,18 @@ class Aircraft:
             rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ"),
             rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ"),
         )
-        self.type = rng.choice(TYPES)
-        self.altitude = rng.choice([1200, 2500, 4800, 7500, 11000, 16000, 24000, 31000, 37000, 41000])
-        self.speed = 120 + self.altitude / 100.0 + rng.randrange(-30, 30)
+        self.is_helicopter = rng.randrange(HELICOPTER_SHARE) == 0
+        if self.is_helicopter:
+            self.flight = rng.choice(HELICOPTER_CALLSIGNS)
+            self.type = rng.choice(HELICOPTER_TYPES)
+            self.altitude = rng.choice([500, 800, 1200, 1800, 2400])
+            self.speed = 60 + rng.randrange(0, 60)
+        else:
+            self.type = rng.choice(TYPES)
+            self.altitude = rng.choice(
+                [1200, 2500, 4800, 7500, 11000, 16000, 24000, 31000, 37000, 41000]
+            )
+            self.speed = 120 + self.altitude / 100.0 + rng.randrange(-30, 30)
         self.track = rng.randrange(0, 360)
         self.vertical_rate = rng.choice([0, 0, 0, 640, -640, 1600, -1280])
         self.squawk = "%04d" % rng.randrange(1000, 7777)
@@ -76,6 +90,7 @@ class Aircraft:
             "track": self.track,
             "baro_rate": self.vertical_rate,
             "squawk": self.squawk,
+            "category": "A7" if self.is_helicopter else "A3",
             "seen": round(random.uniform(0.1, 3.0), 1),
             "seen_pos": round(random.uniform(0.1, 3.0), 1),
             "rssi": round(random.uniform(-30, -3), 1),

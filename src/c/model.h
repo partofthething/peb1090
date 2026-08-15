@@ -38,6 +38,7 @@ typedef enum {
   AcFlagVertRateValid = 1 << 4,
   AcFlagSquawkValid = 1 << 5,
   AcFlagEmergency = 1 << 6,
+  AcFlagRotorcraft = 1 << 7,
 } AircraftFlags;
 
 typedef struct {

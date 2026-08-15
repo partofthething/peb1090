@@ -57,9 +57,13 @@ static const uint16_t s_ring_step_tenths[] = {5, 10, 20, 50, 100, 250, 500, 1000
 #if PBL_DISPLAY_WIDTH >= 200
 static const GPathInfo s_plane_path_info = {
     .num_points = 4, .points = (GPoint[]){{0, -7}, {5, 5}, {0, 3}, {-5, 5}}};
+#define ROTOR_RADIUS 7
+#define ROTOR_STROKE 2
 #else
 static const GPathInfo s_plane_path_info = {
     .num_points = 4, .points = (GPoint[]){{0, -5}, {4, 4}, {0, 2}, {-4, 4}}};
+#define ROTOR_RADIUS 5
+#define ROTOR_STROKE 1
 #endif
 
 // ---------------------------------------------------------------------------
@@ -353,11 +357,26 @@ static bool prv_claim_label_space(GRect box) {
   return true;
 }
 
+// Helicopters get crossed rotor blades rather than an arrowhead, the way
+// tar1090 draws them: you can pick one out of the traffic at a glance, which is
+// most of the point of noticing a helicopter at all.
+static void prv_draw_rotor(GContext *ctx, GPoint at, int32_t angle, GColor color) {
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, ROTOR_STROKE);
+
+  int32_t blade = angle + DEG_TO_TRIGANGLE(45);
+  for (int i = 0; i < 2; i++) {
+    graphics_draw_line(ctx, prv_polar(at, ROTOR_RADIUS, blade),
+                       prv_polar(at, ROTOR_RADIUS, blade + TRIG_MAX_ANGLE / 2));
+    blade += TRIG_MAX_ANGLE / 4;
+  }
+  graphics_context_set_stroke_width(ctx, 1);
+}
+
 static void prv_draw_glyph(GContext *ctx, const Aircraft *ac, GPoint at) {
   GColor color = palette_altitude(ac->alt_10ft, ac->flags);
   int32_t track = (ac->flags & AcFlagTrackValid) ? DEG_TO_TRIGANGLE(ac->track_deg) : 0;
-  gpath_rotate_to(s_plane_path, track - s_view_angle);
-  gpath_move_to(s_plane_path, at);
+  int32_t heading = track - s_view_angle;
 
 #if !defined(PBL_COLOR)
   // With only two inks the range rings are as bright as the traffic, so clear a
@@ -365,6 +384,18 @@ static void prv_draw_glyph(GContext *ctx, const Aircraft *ac, GPoint at) {
   graphics_context_set_fill_color(ctx, palette_background());
   graphics_fill_circle(ctx, at, 6);
 #endif
+
+  if (ac->flags & AcFlagRotorcraft) {
+    prv_draw_rotor(ctx, at, heading, color);
+    if (ac->icao == s_selected_icao) {
+      graphics_context_set_stroke_color(ctx, palette_highlight());
+      graphics_draw_circle(ctx, at, 11);
+    }
+    return;
+  }
+
+  gpath_rotate_to(s_plane_path, heading);
+  gpath_move_to(s_plane_path, at);
 
   if (palette_altitude_is_hollow(ac->alt_10ft, ac->flags)) {
     // Punch the glyph out of whatever is under it so the outline reads.

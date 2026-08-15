@@ -33,6 +33,25 @@ var FLAG_TRACK_VALID = 1 << 3;
 var FLAG_VERT_RATE_VALID = 1 << 4;
 var FLAG_SQUAWK_VALID = 1 << 5;
 var FLAG_EMERGENCY = 1 << 6;
+var FLAG_ROTORCRAFT = 1 << 7;
+
+// ICAO type designators for helicopters common enough to be worth knowing about
+// when the aircraft does not transmit an emitter category. Nothing about the
+// designator itself says "helicopter", so it has to be a list.
+var HELICOPTER_TYPES = (
+  'A109 A119 A129 A139 A149 A169 A189 A339 ' +
+  'AS32 AS3B AS50 AS55 AS65 A600 ' +
+  'B06 B06T B47G B105 B212 B222 B230 B407 B412 B427 B429 B430 B505 BK17 ' +
+  'CABR ' +
+  'EC20 EC25 EC30 EC35 EC45 EC55 EC75 EH10 EN28 EN48 ' +
+  'G2CA H500 H60 H47 H53 H64 ' +
+  'KA32 LYNX MD52 MD60 MD90 MI2 MI8 MI17 MI24 MI26 NH90 ' +
+  'R22 R44 R66 S52 S61 S64 S70 S76 S92 S269 S300 S330 ' +
+  'TIGR UH1 W3 ZA30'
+).split(' ').reduce(function (set, code) {
+  set[code] = true;
+  return set;
+}, {});
 
 var RECORD_SIZE = 48;
 
@@ -293,6 +312,16 @@ function readAltitude(raw) {
   return { feet: feet, onGround: false, valid: true };
 }
 
+// Emitter category A7 is the authoritative answer, when the aircraft bothers to
+// send one. Falling back to the type designator catches the rest, as long as
+// the receiver has an aircraft database to look types up in.
+function isRotorcraft(entry) {
+  if (String(entry.category || '').toUpperCase() === 'A7') {
+    return true;
+  }
+  return HELICOPTER_TYPES[String(entry.t || '').toUpperCase().trim()] === true;
+}
+
 function isEmergency(entry) {
   if (entry.emergency && entry.emergency !== 'none') {
     return true;
@@ -459,6 +488,9 @@ function packAircraft(item) {
 
   if (isEmergency(entry)) {
     flags |= FLAG_EMERGENCY;
+  }
+  if (isRotorcraft(entry)) {
+    flags |= FLAG_ROTORCRAFT;
   }
   out.push(flags & 0xff);
   pushU16(out, 0); // reserved, keeps the record 4-byte aligned

@@ -197,6 +197,19 @@ check('an aircraft with no position is dropped', function () {
   assert.strictEqual(result.visible.length, 0);
 });
 
+check('helicopters are flagged, by category or by type', function () {
+  function flagsFor(extra) {
+    var one = JSON.parse(JSON.stringify(SAMPLE));
+    Object.keys(extra).forEach(function (key) { one.aircraft[0][key] = extra[key]; });
+    var picked = feed.selectAircraft(one, ORIGIN, settings.DEFAULTS, 10);
+    return feed.pack(picked.visible)[45];
+  }
+  assert.strictEqual(flagsFor({ category: 'A7' }) & 0x80, 0x80, 'category A7');
+  assert.strictEqual(flagsFor({ t: 'EC35' }) & 0x80, 0x80, 'known helicopter type');
+  assert.strictEqual(flagsFor({ t: 'r44' }) & 0x80, 0x80, 'type matching is case-blind');
+  assert.strictEqual(flagsFor({ category: 'A3', t: 'B738' }) & 0x80, 0, 'an airliner is not');
+});
+
 check('emergency squawks are flagged', function () {
   var mayday = JSON.parse(JSON.stringify(SAMPLE));
   mayday.aircraft[0].squawk = '7700';

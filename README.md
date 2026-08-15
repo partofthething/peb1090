@@ -79,6 +79,11 @@ sky, roughly the way tar1090 does it. On the black and white watches altitude
 splits the traffic into solid glyphs below the transition altitude and hollow
 ones above it.
 
+Helicopters are drawn as crossed rotor blades instead of an arrowhead, again
+following tar1090. They are picked out by ADS-B emitter category A7, falling
+back to a list of common ICAO type designators for the ones that transmit no
+category — which needs your receiver to have an aircraft database.
+
 When two labels want the same space the closer aircraft keeps its name, and
 labels near the right-hand edge flip to the left of their aircraft rather than
 running off the screen.
