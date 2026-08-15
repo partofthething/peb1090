@@ -149,11 +149,24 @@ typedef enum {
   LabelFlightAndAltitude = 7,
 } LabelMode;
 
+// Which way up the map is drawn. Select cycles through these in order.
+typedef enum {
+  // North at the top, always. The old persisted `false` lands here.
+  OrientationNorthUp = 0,
+  // Turns with you, so the map matches what you are looking at. The old
+  // persisted `true` lands here, which is why these two values cannot move.
+  OrientationHeadingUp = 1,
+  // Frozen at the heading you were facing when you pressed. Useful once you
+  // have lined the map up and want to stop it swinging about as you move.
+  OrientationLocked = 2,
+} MapOrientation;
+
 typedef struct {
-  uint8_t units;      // DistanceUnits
-  uint8_t label_mode; // LabelMode
-  uint8_t zoom;       // index into the zoom table, see radar_window.c
-  bool heading_up;    // true = rotate the map to the compass
+  uint8_t units;       // DistanceUnits
+  uint8_t label_mode;  // LabelMode
+  uint8_t zoom;        // index into the zoom table, see radar_window.c
+  uint8_t orientation; // MapOrientation
+  int32_t locked_angle; // trig angle the map is frozen at, when locked
 } Settings;
 
 // ---------------------------------------------------------------------------

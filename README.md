@@ -52,7 +52,7 @@ phone.
 |---|---|---|
 | **Up** | Zoom in | Scroll up |
 | **Down** | Zoom out | Scroll down |
-| **Select** | North-up ⇄ heading-up | Open the aircraft |
+| **Select** | Cycle the map orientation | Open the aircraft |
 | **Back** | Leave the app | Back to the map |
 | **Hold Up** | Recentre on yourself, refresh now | |
 | **Hold Down** | Cycle the label field | |
@@ -62,10 +62,20 @@ On a watch with a touchscreen, **tap an aircraft** for its details and **drag**
 to scroll the map around. The nearest-flights list does the same job with
 buttons alone, which is how you get at an aircraft on the models without touch.
 
-**Select** turns the map so it lines up with the way you are facing, using the
-compass. Press it again for north-up. The bottom right of the screen says which
-mode you are in, and says so plainly when the compass has nothing to give
-(`CALIBRATING`, `NO COMPASS`) rather than quietly refusing to turn.
+**Select** cycles the map through three orientations, and the bottom right of
+the screen says which one you are in:
+
+- `NORTH UP` — north at the top, always. The default.
+- `HDG 137` — the map turns with you, using the compass, so it lines up with
+  what you are looking at.
+- `LOCK 137` — frozen at the heading you were facing when you pressed. Once you
+  have the map lined up, this stops it swinging about every time you move your
+  arm, which on a wrist is most of the time.
+
+In north-up and locked modes a short line from your position shows which way you
+are actually facing — in locked mode that is the only sign of how far you have
+turned since freezing the map. If the compass has nothing to give, the screen
+says so (`CALIBRATING`, `NO COMPASS`) rather than quietly refusing to turn.
 
 ## Reading the map
 

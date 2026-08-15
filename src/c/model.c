@@ -26,10 +26,25 @@ void model_init(void) {
       .units = UnitsStatute,
       .label_mode = LabelFlight,
       .zoom = 3,
-      .heading_up = false,
+      .orientation = OrientationNorthUp,
+      .locked_angle = 0,
   };
   if (persist_exists(PERSIST_KEY_SETTINGS)) {
+    // A blob saved by an older version is shorter than the struct is now; the
+    // fields it did not know about keep the defaults set just above.
     persist_read_data(PERSIST_KEY_SETTINGS, &s_settings, sizeof(s_settings));
+
+    // Nothing stops a stored value being nonsense, and every one of these
+    // indexes into something.
+    if (s_settings.units > UnitsMetric) {
+      s_settings.units = UnitsStatute;
+    }
+    if (s_settings.label_mode > LabelFlightAndAltitude) {
+      s_settings.label_mode = LabelFlight;
+    }
+    if (s_settings.orientation > OrientationLocked) {
+      s_settings.orientation = OrientationNorthUp;
+    }
   }
 }
 

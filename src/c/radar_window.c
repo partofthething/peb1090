@@ -173,7 +173,18 @@ static void prv_recompute_layout(void) {
                      2;
   s_metres_per_px_x256 = (s_ring_step_m * RINGS_TO_EDGE * 256) / half_min;
 
-  s_view_angle = (settings->heading_up && s_heading_valid) ? s_heading : 0;
+  switch (settings->orientation) {
+    case OrientationHeadingUp:
+      s_view_angle = s_heading_valid ? s_heading : 0;
+      break;
+    case OrientationLocked:
+      s_view_angle = settings->locked_angle;
+      break;
+    case OrientationNorthUp:
+    default:
+      s_view_angle = 0;
+      break;
+  }
 }
 
 // Where an aircraft lands on screen. Returns false when it is so far outside
@@ -270,13 +281,16 @@ static void prv_draw_own_position(GContext *ctx) {
   GPoint me = GPoint(s_map_centre.x + s_pan_x, s_map_centre.y + s_pan_y);
   bool is_us = model_feed()->origin_kind == OriginGps;
 
-  // In north-up mode a wedge shows which way we are facing. In heading-up mode
-  // that is always straight up, so the wedge would say nothing. And if the
-  // centre is not us, our facing has nothing to do with it.
-  if (is_us && s_heading_valid && s_view_angle == 0) {
+  // A wedge shows which way we are facing, relative to however the map is
+  // turned. Worth drawing on a north-up map, and worth more on a locked one
+  // where it is the only sign of how far you have turned since you froze it.
+  // Pointless when the map is following the compass, where it is always up.
+  // And if the centre is not us, our facing has nothing to do with it.
+  bool following_compass = model_settings()->orientation == OrientationHeadingUp;
+  if (is_us && s_heading_valid && !following_compass) {
     graphics_context_set_stroke_color(ctx, palette_own_position());
     graphics_context_set_stroke_width(ctx, 1);
-    graphics_draw_line(ctx, me, prv_polar(me, 16, s_heading));
+    graphics_draw_line(ctx, me, prv_polar(me, 16, s_heading - s_view_angle));
   }
 
   // Clear the middle either way, so the marker is not read against a range ring.
@@ -588,7 +602,10 @@ static void prv_draw_hud(GContext *ctx) {
                      GTextAlignmentLeft, NULL);
 
   char orientation[16];
-  if (!settings->heading_up) {
+  if (settings->orientation == OrientationLocked) {
+    snprintf(orientation, sizeof(orientation), "LOCK %d",
+             (int)TRIGANGLE_TO_DEG(settings->locked_angle));
+  } else if (settings->orientation == OrientationNorthUp) {
     snprintf(orientation, sizeof(orientation), "NORTH UP");
   } else if (s_heading_valid) {
     snprintf(orientation, sizeof(orientation), "HDG %d", (int)TRIGANGLE_TO_DEG(s_heading));
@@ -661,9 +678,21 @@ static void prv_down_click(ClickRecognizerRef recognizer, void *context) {
   prv_zoom(+1);
 }
 
+// North up, then turning with you, then frozen where you left it, then back.
 static void prv_select_click(ClickRecognizerRef recognizer, void *context) {
   Settings *settings = model_settings();
-  settings->heading_up = !settings->heading_up;
+
+  if (settings->orientation == OrientationHeadingUp) {
+    // Freeze what is on screen right now, rather than re-reading the compass:
+    // the angle the map is already drawn at is the one the user is looking at.
+    settings->locked_angle = s_view_angle;
+    settings->orientation = OrientationLocked;
+  } else if (settings->orientation == OrientationLocked) {
+    settings->orientation = OrientationNorthUp;
+  } else {
+    settings->orientation = OrientationHeadingUp;
+  }
+
   model_save_settings();
   layer_mark_dirty(s_canvas);
 }
