@@ -1,0 +1,155 @@
+// Shared data model: the aircraft record as it arrives from the phone, the
+// app's persisted settings, and the single global snapshot every window reads.
+#pragma once
+
+#include <pebble.h>
+
+// ---------------------------------------------------------------------------
+// Wire protocol
+//
+// The phone does the heavy lifting: it fetches aircraft.json from readsb /
+// tar1090, projects every aircraft into a local east/north frame centred on us,
+// sorts by distance and packs the nearest few into one fixed-stride byte array.
+// The watch only ever draws what it is given.
+//
+// Every field below is little-endian and naturally aligned, so the struct maps
+// onto the payload with a plain cast. Keep this layout in sync with
+// `packAircraft()` in src/pkjs/index.js.
+// ---------------------------------------------------------------------------
+
+#define AC_RECORD_SIZE 48
+#define AC_FLIGHT_LEN 8
+#define AC_REG_LEN 8
+#define AC_TYPE_LEN 5
+
+// How many aircraft we are willing to hold in RAM. Aplite has a 24K app heap,
+// so it gets a much smaller table than everything else.
+#if defined(PBL_PLATFORM_APLITE)
+#define AC_MAX_AIRCRAFT 20
+#else
+#define AC_MAX_AIRCRAFT 60
+#endif
+
+typedef enum {
+  AcFlagOnGround = 1 << 0,
+  AcFlagAltValid = 1 << 1,
+  AcFlagSpeedValid = 1 << 2,
+  AcFlagTrackValid = 1 << 3,
+  AcFlagVertRateValid = 1 << 4,
+  AcFlagSquawkValid = 1 << 5,
+  AcFlagEmergency = 1 << 6,
+} AircraftFlags;
+
+typedef struct {
+  uint32_t icao;         // 24-bit ICAO address, 0 if unknown
+  int16_t east_dam;      // position relative to us, decametres (10 m), +east
+  int16_t north_dam;     // position relative to us, decametres (10 m), +north
+  int16_t alt_10ft;      // barometric altitude in tens of feet
+  int16_t gs_kt;         // ground speed, knots
+  uint16_t track_deg;    // true track, degrees clockwise from north
+  int16_t vert_rate_fpm; // vertical rate, feet per minute
+  uint16_t squawk;       // mode A code as a decimal number, e.g. 7700
+  uint16_t dist_dam;     // slant-free ground distance from us, decametres
+  uint16_t bearing_deg;  // bearing from us, degrees clockwise from north
+  uint16_t age_ds;       // seconds since last position, tenths
+  char flight[AC_FLIGHT_LEN]; // callsign, space padded, not NUL terminated
+  char reg[AC_REG_LEN];       // registration, space padded, not NUL terminated
+  char type[AC_TYPE_LEN];     // ICAO type code, space padded
+  uint8_t flags;              // AircraftFlags
+  uint16_t reserved;
+} Aircraft;
+
+_Static_assert(sizeof(Aircraft) == AC_RECORD_SIZE, "Aircraft must match the wire layout");
+
+// MsgType values, phone -> watch.
+typedef enum {
+  MsgTypeAircraft = 1,
+  MsgTypeConfig = 2,
+  MsgTypeStatus = 3,
+} MsgType;
+
+// ReqType values, watch -> phone.
+typedef enum {
+  ReqTypeHello = 1,   // "I am awake, and I can hold this many records"
+  ReqTypeRefresh = 2, // "poll the server now"
+} ReqType;
+
+// Status values, phone -> watch. Anything other than StatusOk is shown to the
+// user instead of a stale radar screen.
+typedef enum {
+  StatusOk = 0,
+  StatusNoServer = 1,   // no server URL configured yet
+  StatusLocating = 2,   // waiting on a GPS fix
+  StatusNoLocation = 3, // GPS denied or timed out
+  StatusNetError = 4,   // server unreachable or refused
+  StatusBadData = 5,    // reachable, but the response was not aircraft.json
+  StatusFetching = 6,   // request in flight, nothing to show yet
+} FeedStatus;
+
+// ---------------------------------------------------------------------------
+// Settings that live on the watch. Everything else (server URL, poll interval,
+// filters) only matters to the phone and is kept in the phone's localStorage.
+// ---------------------------------------------------------------------------
+
+typedef enum {
+  UnitsNautical = 0,
+  UnitsStatute = 1,
+  UnitsMetric = 2,
+} DistanceUnits;
+
+typedef enum {
+  LabelNone = 0,
+  LabelFlight = 1,
+  LabelAltitude = 2,
+  LabelSpeed = 3,
+  LabelDistance = 4,
+  LabelType = 5,
+  LabelRegistration = 6,
+  LabelFlightAndAltitude = 7,
+} LabelMode;
+
+typedef struct {
+  uint8_t units;      // DistanceUnits
+  uint8_t label_mode; // LabelMode
+  uint8_t zoom;       // index into the zoom table, see radar_window.c
+  bool heading_up;    // true = rotate the map to the compass
+} Settings;
+
+// ---------------------------------------------------------------------------
+// The one snapshot of the world that every window draws from.
+// ---------------------------------------------------------------------------
+
+typedef struct {
+  Aircraft aircraft[AC_MAX_AIRCRAFT];
+  uint8_t count;      // records actually present in `aircraft`
+  uint16_t total_seen; // aircraft the server knows about, may exceed `count`
+  uint16_t data_age_s; // age of the server snapshot when the phone sent it
+  FeedStatus status;
+  char status_text[48];
+  time_t received_at; // watch clock when this snapshot landed, 0 if never
+} FeedSnapshot;
+
+void model_init(void);
+void model_deinit(void);
+
+FeedSnapshot *model_feed(void);
+Settings *model_settings(void);
+void model_save_settings(void);
+
+// Replace the aircraft table from a freshly received payload.
+void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_seen,
+                        uint16_t data_age_s);
+void model_set_status(FeedStatus status, const char *text);
+
+// Look an aircraft up by ICAO address so a detail view can follow it across
+// refreshes. Returns NULL once the aircraft drops out of the feed.
+const Aircraft *model_find(uint32_t icao);
+
+// How many records this watch is willing to receive in one message.
+uint8_t model_max_records(void);
+void model_set_max_records(uint8_t max_records);
+
+// Callbacks fired when a new snapshot lands, so open windows can redraw.
+typedef void (*ModelUpdateHandler)(void);
+void model_subscribe(ModelUpdateHandler handler);
+void model_unsubscribe(ModelUpdateHandler handler);

@@ -1,0 +1,416 @@
+// Fetching aircraft.json from readsb / tar1090, projecting it into a local
+// east/north frame around the user, and packing the nearest few into the fixed
+// stride byte array the watch expects.
+
+var settingsModule = require('./settings');
+
+var EARTH_RADIUS_M = 6371000;
+var DEG_TO_RAD = Math.PI / 180;
+
+// east_dam and north_dam are int16 decametres, so nothing beyond 327 km can be
+// represented. Cap well inside that even when the user asks for no range limit.
+var HARD_RANGE_CAP_M = 300000;
+
+// Where different receiver front-ends put aircraft.json, relative to whatever
+// base URL the user typed in. Probed in order, and the winner is remembered.
+var CANDIDATE_PATHS = [
+  '/data/aircraft.json',
+  '/tar1090/data/aircraft.json',
+  '/skyaware/data/aircraft.json',
+  '/dump1090-fa/data/aircraft.json',
+  '/dump1090/data/aircraft.json',
+  '/adsb/data/aircraft.json'
+];
+
+var PATH_CACHE_KEY = 'peb1090-path-cache';
+
+// --- flags, mirroring AircraftFlags in src/c/model.h -----------------------
+var FLAG_ON_GROUND = 1 << 0;
+var FLAG_ALT_VALID = 1 << 1;
+var FLAG_SPEED_VALID = 1 << 2;
+var FLAG_TRACK_VALID = 1 << 3;
+var FLAG_VERT_RATE_VALID = 1 << 4;
+var FLAG_SQUAWK_VALID = 1 << 5;
+var FLAG_EMERGENCY = 1 << 6;
+
+var RECORD_SIZE = 48;
+
+// ---------------------------------------------------------------------------
+// URL handling
+// ---------------------------------------------------------------------------
+
+function normaliseBase(url) {
+  var base = String(url || '').trim();
+  if (!base) {
+    return '';
+  }
+  if (!/^https?:\/\//i.test(base)) {
+    base = 'http://' + base;
+  }
+  return base.replace(/\/+$/, '');
+}
+
+function candidateUrls(settings) {
+  var base = normaliseBase(settings.serverUrl);
+  if (!base) {
+    return [];
+  }
+
+  // An explicit path wins outright; so does a URL that already points at a
+  // .json file, which is how you reach a non-standard setup.
+  var explicit = String(settings.dataPath || '').trim();
+  if (explicit) {
+    return [base + (explicit.charAt(0) === '/' ? '' : '/') + explicit];
+  }
+  if (/\.json(\?.*)?$/i.test(base)) {
+    return [base];
+  }
+
+  var urls = [];
+  var remembered = null;
+  try {
+    var cache = JSON.parse(localStorage.getItem(PATH_CACHE_KEY)) || {};
+    remembered = cache[base] || null;
+  } catch (e) {
+    remembered = null;
+  }
+  if (remembered) {
+    urls.push(base + remembered);
+  }
+  CANDIDATE_PATHS.forEach(function (path) {
+    if (path !== remembered) {
+      urls.push(base + path);
+    }
+  });
+  return urls;
+}
+
+function rememberPath(settings, url) {
+  var base = normaliseBase(settings.serverUrl);
+  var path = url.slice(base.length);
+  try {
+    var cache = JSON.parse(localStorage.getItem(PATH_CACHE_KEY)) || {};
+    if (cache[base] !== path) {
+      cache[base] = path;
+      localStorage.setItem(PATH_CACHE_KEY, JSON.stringify(cache));
+    }
+  } catch (e) {
+    console.log('peb1090: could not cache data path: ' + e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fetching
+// ---------------------------------------------------------------------------
+
+// Every outcome funnels through settle(), and completion is taken from
+// `loadend` as well as `load` and `error`. Not every host fires the event you
+// would expect - the emulator's XHR reports a refused connection with nothing
+// but `loadend` - and a request that never reports back would wedge polling for
+// the rest of the session.
+function fetchJson(url, timeoutMs, onSuccess, onError) {
+  var request = new XMLHttpRequest();
+  var settled = false;
+
+  function fail(reason) {
+    if (!settled) {
+      settled = true;
+      onError(reason);
+    }
+  }
+
+  function succeed(parsed) {
+    if (!settled) {
+      settled = true;
+      onSuccess(parsed);
+    }
+  }
+
+  function finish() {
+    if (settled) {
+      return;
+    }
+    if (!request.status) {
+      fail('unreachable');
+      return;
+    }
+    if (request.status < 200 || request.status >= 300) {
+      fail('HTTP ' + request.status);
+      return;
+    }
+    var parsed;
+    try {
+      parsed = JSON.parse(request.responseText);
+    } catch (e) {
+      fail('not JSON');
+      return;
+    }
+    if (!parsed || !Array.isArray(parsed.aircraft)) {
+      fail('no aircraft array');
+      return;
+    }
+    succeed(parsed);
+  }
+
+  request.open('GET', url, true);
+  request.timeout = timeoutMs;
+  request.onload = finish;
+  request.onloadend = finish;
+  request.onerror = function () {
+    fail('unreachable');
+  };
+  request.ontimeout = function () {
+    fail('timed out');
+  };
+
+  try {
+    request.send();
+  } catch (e) {
+    fail(String(e).slice(0, 30));
+  }
+}
+
+// Walk the candidate list until one of them answers with something that looks
+// like aircraft.json.
+function fetchAircraft(settings, onSuccess, onError) {
+  var urls = candidateUrls(settings);
+  if (urls.length === 0) {
+    onError('no server URL', 'noServer');
+    return;
+  }
+
+  var index = 0;
+  var firstError = null;
+
+  function attempt() {
+    if (index >= urls.length) {
+      onError(firstError || 'unreachable', 'network');
+      return;
+    }
+    var url = urls[index++];
+    fetchJson(url, 8000, function (json) {
+      rememberPath(settings, url);
+      onSuccess(json, url);
+    }, function (reason) {
+      if (!firstError) {
+        firstError = reason;
+      }
+      attempt();
+    });
+  }
+
+  attempt();
+}
+
+// ---------------------------------------------------------------------------
+// Projection and filtering
+// ---------------------------------------------------------------------------
+
+function toNumber(value) {
+  return typeof value === 'number' && isFinite(value) ? value : null;
+}
+
+// readsb reports altitude as a number of feet, or the string "ground".
+function readAltitude(raw) {
+  if (raw === 'ground') {
+    return { feet: 0, onGround: true, valid: true };
+  }
+  var feet = toNumber(raw);
+  if (feet === null) {
+    return { feet: 0, onGround: false, valid: false };
+  }
+  return { feet: feet, onGround: false, valid: true };
+}
+
+function isEmergency(entry) {
+  if (entry.emergency && entry.emergency !== 'none') {
+    return true;
+  }
+  var squawk = String(entry.squawk || '');
+  return squawk === '7500' || squawk === '7600' || squawk === '7700';
+}
+
+function project(entry, origin) {
+  var lat = toNumber(entry.lat);
+  var lon = toNumber(entry.lon);
+  if (lat === null || lon === null) {
+    return null;
+  }
+
+  // Equirectangular is exact enough over the couple of hundred kilometres a
+  // ground station can actually see, and costs two trig calls instead of six.
+  var north = (lat - origin.lat) * DEG_TO_RAD * EARTH_RADIUS_M;
+  var east =
+    (lon - origin.lon) * DEG_TO_RAD * EARTH_RADIUS_M * Math.cos(origin.lat * DEG_TO_RAD);
+  var distance = Math.sqrt(east * east + north * north);
+  var bearing = (Math.atan2(east, north) / DEG_TO_RAD + 360) % 360;
+
+  return { east: east, north: north, distance: distance, bearing: bearing };
+}
+
+function selectAircraft(json, origin, settings, limit) {
+  var maxRangeM = settings.maxRange > 0
+    ? settings.maxRange * settingsModule.metresPerUnit(settings)
+    : HARD_RANGE_CAP_M;
+  if (maxRangeM > HARD_RANGE_CAP_M) {
+    maxRangeM = HARD_RANGE_CAP_M;
+  }
+
+  var selected = [];
+  json.aircraft.forEach(function (entry) {
+    var position = project(entry, origin);
+    if (!position || position.distance > maxRangeM) {
+      return;
+    }
+
+    var age = toNumber(entry.seen_pos);
+    if (age === null) {
+      age = toNumber(entry.seen) || 0;
+    }
+    if (age > settings.staleAfterSec) {
+      return;
+    }
+
+    var altitude = readAltitude(entry.alt_baro !== undefined ? entry.alt_baro : entry.alt_geom);
+    if (settings.hideGround && altitude.onGround) {
+      return;
+    }
+    if (settings.minAltitude > 0 && altitude.valid && !altitude.onGround &&
+        altitude.feet < settings.minAltitude) {
+      return;
+    }
+
+    selected.push({ entry: entry, position: position, altitude: altitude, age: age });
+  });
+
+  selected.sort(function (a, b) {
+    return a.position.distance - b.position.distance;
+  });
+
+  return { visible: selected.slice(0, limit), total: selected.length };
+}
+
+// ---------------------------------------------------------------------------
+// Packing
+// ---------------------------------------------------------------------------
+
+function clamp(value, low, high) {
+  value = Math.round(value);
+  if (isNaN(value)) {
+    return 0;
+  }
+  return value < low ? low : (value > high ? high : value);
+}
+
+function pushU16(out, value) {
+  value = value & 0xffff;
+  out.push(value & 0xff, (value >> 8) & 0xff);
+}
+
+function pushI16(out, value) {
+  pushU16(out, value < 0 ? value + 0x10000 : value);
+}
+
+function pushU32(out, value) {
+  out.push(value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff);
+}
+
+// Fixed-width, space padded, ASCII only. The watch trims the padding.
+function pushPadded(out, text, length) {
+  var value = String(text === undefined || text === null ? '' : text).toUpperCase();
+  for (var i = 0; i < length; i++) {
+    var code = i < value.length ? value.charCodeAt(i) : 32;
+    out.push(code >= 32 && code < 127 ? code : 32);
+  }
+}
+
+function packAircraft(item) {
+  var entry = item.entry;
+  var out = [];
+  var flags = 0;
+
+  var hex = String(entry.hex || '').replace(/^~/, '');
+  pushU32(out, parseInt(hex, 16) || 0);
+
+  pushI16(out, clamp(item.position.east / 10, -32768, 32767));
+  pushI16(out, clamp(item.position.north / 10, -32768, 32767));
+
+  if (item.altitude.onGround) {
+    flags |= FLAG_ON_GROUND | FLAG_ALT_VALID;
+    pushI16(out, 0);
+  } else if (item.altitude.valid) {
+    flags |= FLAG_ALT_VALID;
+    pushI16(out, clamp(item.altitude.feet / 10, -32768, 32767));
+  } else {
+    pushI16(out, 0);
+  }
+
+  var speed = toNumber(entry.gs);
+  if (speed !== null) {
+    flags |= FLAG_SPEED_VALID;
+  }
+  pushI16(out, clamp(speed || 0, -32768, 32767));
+
+  var track = toNumber(entry.track);
+  if (track === null) {
+    track = toNumber(entry.true_heading);
+  }
+  if (track === null) {
+    track = toNumber(entry.mag_heading);
+  }
+  if (track !== null) {
+    flags |= FLAG_TRACK_VALID;
+  }
+  pushU16(out, clamp(((track || 0) % 360 + 360) % 360, 0, 359));
+
+  var vertRate = toNumber(entry.baro_rate);
+  if (vertRate === null) {
+    vertRate = toNumber(entry.geom_rate);
+  }
+  if (vertRate !== null) {
+    flags |= FLAG_VERT_RATE_VALID;
+  }
+  pushI16(out, clamp(vertRate || 0, -32768, 32767));
+
+  var squawk = parseInt(entry.squawk, 10);
+  if (!isNaN(squawk)) {
+    flags |= FLAG_SQUAWK_VALID;
+  }
+  pushU16(out, clamp(isNaN(squawk) ? 0 : squawk, 0, 7777));
+
+  pushU16(out, clamp(item.position.distance / 10, 0, 65535));
+  pushU16(out, clamp(item.position.bearing, 0, 359));
+  pushU16(out, clamp(item.age * 10, 0, 65535));
+
+  pushPadded(out, entry.flight, 8);
+  pushPadded(out, entry.r, 8);
+  pushPadded(out, entry.t, 5);
+
+  if (isEmergency(entry)) {
+    flags |= FLAG_EMERGENCY;
+  }
+  out.push(flags & 0xff);
+  pushU16(out, 0); // reserved, keeps the record 4-byte aligned
+
+  return out;
+}
+
+function pack(items) {
+  var bytes = [];
+  items.forEach(function (item) {
+    var record = packAircraft(item);
+    if (record.length !== RECORD_SIZE) {
+      throw new Error('record is ' + record.length + ' bytes, expected ' + RECORD_SIZE);
+    }
+    bytes = bytes.concat(record);
+  });
+  return bytes;
+}
+
+module.exports = {
+  RECORD_SIZE: RECORD_SIZE,
+  normaliseBase: normaliseBase,
+  fetchAircraft: fetchAircraft,
+  selectAircraft: selectAircraft,
+  pack: pack
+};

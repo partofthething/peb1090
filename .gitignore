@@ -1,0 +1,9 @@
+build/
+node_modules/
+.lock-waf_*
+
+# Generated from the SDK install, full of machine-specific paths.
+compile_commands.json
+.cache/
+__pycache__/
+*.pyc

@@ -1,0 +1,125 @@
+#include "comm.h"
+
+// Room for the aircraft table plus the handful of scalar keys that ride along
+// with it, and the dictionary overhead for each.
+#define INBOX_SLACK 256
+#define OUTBOX_SIZE 128
+
+static void prv_apply_config(DictionaryIterator *iter) {
+  Settings *settings = model_settings();
+  bool changed = false;
+
+  Tuple *units = dict_find(iter, MESSAGE_KEY_Units);
+  if (units && units->value->uint8 <= UnitsMetric) {
+    settings->units = units->value->uint8;
+    changed = true;
+  }
+
+  Tuple *label = dict_find(iter, MESSAGE_KEY_LabelMode);
+  if (label && label->value->uint8 <= LabelFlightAndAltitude) {
+    settings->label_mode = label->value->uint8;
+    changed = true;
+  }
+
+  if (changed) {
+    model_save_settings();
+  }
+}
+
+static void prv_apply_aircraft(DictionaryIterator *iter) {
+  Tuple *payload = dict_find(iter, MESSAGE_KEY_Payload);
+  if (!payload) {
+    return;
+  }
+
+  Tuple *total = dict_find(iter, MESSAGE_KEY_TotalSeen);
+  Tuple *age = dict_find(iter, MESSAGE_KEY_DataAgeS);
+  model_set_aircraft(payload->value->data, payload->length,
+                     total ? total->value->uint16 : 0,
+                     age ? age->value->uint16 : 0);
+}
+
+static void prv_apply_status(DictionaryIterator *iter) {
+  Tuple *status = dict_find(iter, MESSAGE_KEY_Status);
+  if (!status) {
+    return;
+  }
+  Tuple *text = dict_find(iter, MESSAGE_KEY_StatusText);
+  model_set_status(status->value->uint8, text ? text->value->cstring : NULL);
+}
+
+static void prv_inbox_received(DictionaryIterator *iter, void *context) {
+  Tuple *type = dict_find(iter, MESSAGE_KEY_MsgType);
+  if (!type) {
+    return;
+  }
+  switch (type->value->uint8) {
+    case MsgTypeAircraft:
+      prv_apply_aircraft(iter);
+      break;
+    case MsgTypeStatus:
+      prv_apply_status(iter);
+      break;
+    case MsgTypeConfig:
+      // Only ever applied from an explicit config message: the phone holds the
+      // defaults, but the watch can override them locally and must keep them.
+      prv_apply_config(iter);
+      break;
+    default:
+      APP_LOG(APP_LOG_LEVEL_WARNING, "unknown message type %d", (int)type->value->uint8);
+      break;
+  }
+}
+
+static void prv_inbox_dropped(AppMessageResult reason, void *context) {
+  APP_LOG(APP_LOG_LEVEL_ERROR, "inbox dropped: %d", (int)reason);
+}
+
+static void prv_outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
+  APP_LOG(APP_LOG_LEVEL_ERROR, "outbox failed: %d", (int)reason);
+}
+
+static void prv_send_request(uint8_t req_type) {
+  DictionaryIterator *iter;
+  AppMessageResult result = app_message_outbox_begin(&iter);
+  if (result != APP_MSG_OK) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "outbox busy: %d", (int)result);
+    return;
+  }
+  dict_write_uint8(iter, MESSAGE_KEY_ReqType, req_type);
+  dict_write_uint8(iter, MESSAGE_KEY_MaxRecords, model_max_records());
+  app_message_outbox_send();
+}
+
+void comm_init(void) {
+  uint32_t wanted = AC_MAX_AIRCRAFT * AC_RECORD_SIZE + INBOX_SLACK;
+  uint32_t available = app_message_inbox_size_maximum();
+  uint32_t inbox = wanted < available ? wanted : available;
+
+  app_message_register_inbox_received(prv_inbox_received);
+  app_message_register_inbox_dropped(prv_inbox_dropped);
+  app_message_register_outbox_failed(prv_outbox_failed);
+
+  AppMessageResult result = app_message_open(inbox, OUTBOX_SIZE);
+  if (result != APP_MSG_OK) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "app_message_open failed: %d", (int)result);
+    model_set_status(StatusNetError, "Bluetooth error");
+    return;
+  }
+
+  // Never promise the phone more than the inbox we actually got.
+  uint32_t usable = inbox > INBOX_SLACK ? inbox - INBOX_SLACK : 0;
+  model_set_max_records(usable / AC_RECORD_SIZE);
+}
+
+void comm_deinit(void) {
+  app_message_deregister_callbacks();
+}
+
+void comm_send_hello(void) {
+  prv_send_request(ReqTypeHello);
+}
+
+void comm_request_refresh(void) {
+  prv_send_request(ReqTypeRefresh);
+}

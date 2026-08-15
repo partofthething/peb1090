@@ -1,0 +1,163 @@
+# Peb1090
+
+A live ADS-B radar for Pebble, fed by your own receiver.
+
+Peb1090 draws a plan view centred on wherever you are, with the nearest aircraft
+plotted where they actually are, coloured by altitude and labelled with their
+flight numbers. The data comes from your own `readsb` or `tar1090` on your LAN,
+so it works with no internet, no API key and no third-party service — and it
+keeps working away from home as long as your phone can reach the LAN over a VPN.
+
+Built for the **Pebble Time 2** (200×228, colour, touch), and it also builds and
+runs on aplite, basalt, chalk, diorite, flint and gabbro.
+
+## Setup
+
+1. Install the app, then open its settings from the Pebble phone app.
+2. Put your receiver's address in **Server URL**, e.g. `http://192.168.1.50:8080`.
+   Leave **Data path** blank and the app will probe the usual locations
+   (`/data/aircraft.json`, `/tar1090/data/aircraft.json`, `/skyaware/...` and a
+   couple more) and remember whichever one answers.
+3. Everything else has a sensible default. Statute miles, flight-number labels,
+   a refresh every ten seconds, and aircraft on the ground hidden.
+
+The phone does the fetching, so the watch never talks to your network directly.
+When you are away from home, bring your phone onto the LAN with a VPN and the
+app carries on as if you were at your desk.
+
+## Controls
+
+| | Map | Detail / list |
+|---|---|---|
+| **Up** | Zoom in | Scroll up |
+| **Down** | Zoom out | Scroll down |
+| **Select** | North-up ⇄ heading-up | Open the aircraft |
+| **Back** | Leave the app | Back to the map |
+| **Hold Up** | Recentre on yourself, refresh now | |
+| **Hold Down** | Cycle the label field | |
+| **Hold Select** | List of nearest flights | |
+
+On a watch with a touchscreen, **tap an aircraft** for its details and **drag**
+to scroll the map around. The nearest-flights list does the same job with
+buttons alone, which is how you get at an aircraft on the models without touch.
+
+**Select** turns the map so it lines up with the way you are facing, using the
+compass. Press it again for north-up. The bottom right of the screen says which
+mode you are in, and says so plainly when the compass has nothing to give
+(`CALIBRATING`, `NO COMPASS`) rather than quietly refusing to turn.
+
+## Reading the map
+
+Range rings are drawn at a round spacing that changes with zoom, each labelled
+where it crosses the vertical below you, and the current spacing is shown in the
+top right. The top left counts the aircraft on screen; the bottom left is how
+stale the picture is.
+
+Colour follows altitude, warm on the deck through to violet at the top of the
+sky, roughly the way tar1090 does it. On the black and white watches altitude
+splits the traffic into solid glyphs below the transition altitude and hollow
+ones above it.
+
+When two labels want the same space the closer aircraft keeps its name, and
+labels near the right-hand edge flip to the left of their aircraft rather than
+running off the screen.
+
+## Settings
+
+Everything except units and the default label lives on the phone; the watch only
+needs enough to draw.
+
+- **Server URL**, **Data path**, **Refresh** — where the data comes from and how often.
+- **Units** — statute miles, nautical miles or kilometres.
+- **Default label** — flight number, altitude, ground speed, distance, type,
+  registration, flight number and altitude, or nothing.
+- **Show at most** — how many aircraft to send. The nearest always win.
+- **Centre on** — the phone's GPS, or a fixed latitude and longitude, which is
+  handy if you would rather centre on the receiver than on yourself.
+- **Filters** — hide aircraft on the ground, maximum range, minimum altitude,
+  and how old a position may be before it is dropped.
+
+## Building
+
+```sh
+pebble build                        # all seven platforms
+pebble install --emulator emery     # or your watch, over Bluetooth
+node tools/selftest.js              # phone-side logic and the wire layout
+```
+
+## Development tools
+
+`tools/` holds what you need to work on this without a receiver in the room.
+
+```sh
+# 25 synthetic aircraft, in the same shape readsb serves
+./tools/fake_feed.py --lat 47.6062 --lon -122.3321 --port 8080
+
+# Point the emulator at it. The settings page is a data: URI and browsers
+# refuse to open those at the top level, so poke the values in directly.
+pebble kill
+./tools/seed_emulator_settings.py --server http://localhost:8080 \
+    --lat 47.6062 --lon -122.3321
+pebble install --emulator emery
+
+# Touch, which the pebble tool cannot do. Needs the emulator started with --vnc.
+./tools/emu_touch.py tap 115 173
+./tools/emu_touch.py drag 60 60 150 170
+
+# The settings page as a file, to look at in a browser
+node tools/render_config.js build/config-page.html
+```
+
+## How it fits together
+
+The phone does the arithmetic and the watch does the drawing.
+
+`src/pkjs/` fetches `aircraft.json`, projects every aircraft into a local
+east/north frame around you, sorts by distance, applies the filters and packs
+the nearest few into one fixed-stride byte array. The watch receives that in a
+single AppMessage and casts it straight onto an array of structs — it never
+parses JSON, never does trigonometry on 60 aircraft, and never has to hold a
+response in memory.
+
+The record layout is defined once in `src/c/model.h` and mirrored in
+`packAircraft()` in `src/pkjs/feed.js`. `tools/selftest.js` checks the two agree
+field by field, because a mismatch there would corrupt every reading on the
+wrist without anything obviously breaking.
+
+The watch tells the phone how many records it can take, worked out from the
+AppMessage inbox it actually got, so an aplite with a 24K heap and a Pebble Time
+2 with 128K each ask for what they can hold.
+
+```
+src/c/model.h      wire format, settings, the one snapshot everything draws from
+src/c/comm.c       AppMessage plumbing
+src/c/radar_window.c   the map: projection, rings, glyphs, labels, touch, compass
+src/c/detail_window.c  one aircraft, following it live by ICAO address
+src/c/list_window.c    nearest flights, for picking without a touchscreen
+src/c/units.c      distances, altitudes, callsign padding
+src/c/palette.c    altitude colours, and the black-and-white fallback
+src/pkjs/index.js       polling, location, and talking to the watch
+src/pkjs/feed.js        fetch, project, filter, pack
+src/pkjs/settings.js    defaults, storage, type coercion
+src/pkjs/config_page.js the settings page, generated and served as a data: URI
+```
+
+The settings page is hand-rolled rather than built on Clay, which ships no
+binaries for flint or gabbro and so cannot be built for the two newest watches.
+
+## Things worth knowing
+
+- **iOS and plain HTTP.** The fetch runs inside the Pebble phone app, so whether
+  a cleartext `http://` address to your LAN is allowed is that app's call, not
+  this one's. If nothing ever arrives on iOS and the same URL works on Android,
+  that is the first thing to suspect. Serving the feed over HTTPS sidesteps it.
+- **Touch in the emulator.** QEMU only reports a touch position when the pointer
+  moves while held, so a plain click registers at (0,0). `tools/emu_touch.py`
+  nudges within the drag threshold to work around it; a real touchscreen has no
+  such problem.
+- **The compass in the emulator.** The emery QEMU machine has no magnetometer,
+  so heading-up shows `NO COMPASS` there. It works on basalt, and the real
+  Pebble Time 2 has the hardware.
+- **Registration and type** only appear if your receiver serves an aircraft
+  database (tar1090 and readsb with `--db-file` do; a bare dump1090 does not).
+  The app falls back to the callsign, then the ICAO hex.

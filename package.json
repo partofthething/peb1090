@@ -1,0 +1,48 @@
+{
+  "name": "peb1090",
+  "author": "Nick Touran",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "pebble": {
+    "displayName": "Peb1090",
+    "uuid": "57a35f0f-c7cc-4b55-8733-42ba6f2e3932",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "capabilities": [
+      "location",
+      "configurable"
+    ],
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": [
+      "MsgType",
+      "Status",
+      "StatusText",
+      "Payload",
+      "Count",
+      "TotalSeen",
+      "DataAgeS",
+      "Units",
+      "LabelMode",
+      "ReqType",
+      "MaxRecords"
+    ],
+    "resources": {
+      "media": []
+    }
+  },
+  "dependencies": {}
+}
