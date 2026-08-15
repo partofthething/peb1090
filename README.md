@@ -220,3 +220,18 @@ binaries for flint or gabbro and so cannot be built for the two newest watches.
   in `aircraft.json`; tar1090 gets them by asking a third-party API over the
   internet. This app talks to nothing but your own receiver, so it has no
   routes to show.
+
+## Store artwork
+
+`store/` holds the app store assets, and `tools/make_assets.py` draws them.
+Everything is composed on a small pixel grid and scaled up with nearest
+neighbour, so it is genuinely pixel art rather than something smooth that has
+been shrunk. Edit the script and re-run it rather than touching the PNGs.
+
+```sh
+./tools/make_assets.py
+```
+
+- `icon-small-48.png` — 48x48, drawn 1:1
+- `icon-large-144.png` — 144x144, the same grid at 3x
+- `banner-720x320.png` — drawn at 180x80, then 4x
