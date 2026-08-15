@@ -23,6 +23,7 @@ var CANDIDATE_PATHS = [
 ];
 
 var PATH_CACHE_KEY = 'peb1090-path-cache';
+var RECEIVER_CACHE_KEY = 'peb1090-receiver-cache';
 
 // --- flags, mirroring AircraftFlags in src/c/model.h -----------------------
 var FLAG_ON_GROUND = 1 << 0;
@@ -50,20 +51,27 @@ function normaliseBase(url) {
   return base.replace(/\/+$/, '');
 }
 
-function candidateUrls(settings) {
+// Swap the filename on a URL that points at aircraft.json. receiver.json is
+// always served from the same directory.
+function siblingUrl(url, filename) {
+  return url.replace(/[^/]*(\?.*)?$/, filename);
+}
+
+function candidateUrls(settings, filename) {
   var base = normaliseBase(settings.serverUrl);
   if (!base) {
     return [];
   }
+  filename = filename || 'aircraft.json';
 
   // An explicit path wins outright; so does a URL that already points at a
   // .json file, which is how you reach a non-standard setup.
   var explicit = String(settings.dataPath || '').trim();
   if (explicit) {
-    return [base + (explicit.charAt(0) === '/' ? '' : '/') + explicit];
+    return [siblingUrl(base + (explicit.charAt(0) === '/' ? '' : '/') + explicit, filename)];
   }
   if (/\.json(\?.*)?$/i.test(base)) {
-    return [base];
+    return [siblingUrl(base, filename)];
   }
 
   var urls = [];
@@ -75,11 +83,11 @@ function candidateUrls(settings) {
     remembered = null;
   }
   if (remembered) {
-    urls.push(base + remembered);
+    urls.push(siblingUrl(base + remembered, filename));
   }
   CANDIDATE_PATHS.forEach(function (path) {
     if (path !== remembered) {
-      urls.push(base + path);
+      urls.push(siblingUrl(base + path, filename));
     }
   });
   return urls;
@@ -99,6 +107,31 @@ function rememberPath(settings, url) {
   }
 }
 
+// The receiver never moves, so remembering where it is makes it available the
+// instant the app opens rather than one round trip later.
+function readCachedReceiver(base) {
+  try {
+    var cache = JSON.parse(localStorage.getItem(RECEIVER_CACHE_KEY)) || {};
+    var entry = cache[base];
+    if (entry && isFinite(entry.lat) && isFinite(entry.lon)) {
+      return { lat: entry.lat, lon: entry.lon };
+    }
+  } catch (e) {
+    console.log('peb1090: could not read the receiver cache: ' + e);
+  }
+  return null;
+}
+
+function cacheReceiver(base, position) {
+  try {
+    var cache = JSON.parse(localStorage.getItem(RECEIVER_CACHE_KEY)) || {};
+    cache[base] = position;
+    localStorage.setItem(RECEIVER_CACHE_KEY, JSON.stringify(cache));
+  } catch (e) {
+    console.log('peb1090: could not cache the receiver position: ' + e);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Fetching
 // ---------------------------------------------------------------------------
@@ -108,7 +141,7 @@ function rememberPath(settings, url) {
 // would expect - the emulator's XHR reports a refused connection with nothing
 // but `loadend` - and a request that never reports back would wedge polling for
 // the rest of the session.
-function fetchJson(url, timeoutMs, onSuccess, onError) {
+function fetchJson(url, timeoutMs, isWanted, onSuccess, onError) {
   var request = new XMLHttpRequest();
   var settled = false;
 
@@ -145,8 +178,8 @@ function fetchJson(url, timeoutMs, onSuccess, onError) {
       fail('not JSON');
       return;
     }
-    if (!parsed || !Array.isArray(parsed.aircraft)) {
-      fail('no aircraft array');
+    if (!parsed || !isWanted(parsed)) {
+      fail('unexpected content');
       return;
     }
     succeed(parsed);
@@ -170,15 +203,8 @@ function fetchJson(url, timeoutMs, onSuccess, onError) {
   }
 }
 
-// Walk the candidate list until one of them answers with something that looks
-// like aircraft.json.
-function fetchAircraft(settings, onSuccess, onError) {
-  var urls = candidateUrls(settings);
-  if (urls.length === 0) {
-    onError('no server URL', 'noServer');
-    return;
-  }
-
+// Walk the candidate list until one of them answers with what we asked for.
+function fetchFirstMatch(urls, isWanted, onSuccess, onError) {
   var index = 0;
   var firstError = null;
 
@@ -188,8 +214,7 @@ function fetchAircraft(settings, onSuccess, onError) {
       return;
     }
     var url = urls[index++];
-    fetchJson(url, 8000, function (json) {
-      rememberPath(settings, url);
+    fetchJson(url, 8000, isWanted, function (json) {
       onSuccess(json, url);
     }, function (reason) {
       if (!firstError) {
@@ -200,6 +225,52 @@ function fetchAircraft(settings, onSuccess, onError) {
   }
 
   attempt();
+}
+
+function looksLikeAircraft(json) {
+  return Array.isArray(json.aircraft);
+}
+
+function fetchAircraft(settings, onSuccess, onError) {
+  var urls = candidateUrls(settings);
+  if (urls.length === 0) {
+    onError('no server URL', 'noServer');
+    return;
+  }
+  fetchFirstMatch(urls, looksLikeAircraft, function (json, url) {
+    rememberPath(settings, siblingUrl(url, 'aircraft.json'));
+    onSuccess(json, url);
+  }, onError);
+}
+
+// The receiver's own position, from the receiver.json that sits next to
+// aircraft.json. Most setups publish it; those that do not simply return null
+// and the app falls back to whatever the user typed in.
+function fetchReceiverPosition(settings, onDone) {
+  var base = normaliseBase(settings.serverUrl);
+  if (!base) {
+    onDone(null);
+    return;
+  }
+
+  var cached = readCachedReceiver(base);
+  if (cached) {
+    onDone(cached);
+    return;
+  }
+
+  fetchFirstMatch(candidateUrls(settings, 'receiver.json'), function (json) {
+    // A receiver with no position configured still serves receiver.json, just
+    // without lat/lon, so accepting it would cache a useless answer.
+    return typeof json.lat === 'number' && typeof json.lon === 'number' &&
+      isFinite(json.lat) && isFinite(json.lon);
+  }, function (json) {
+    var position = { lat: json.lat, lon: json.lon };
+    cacheReceiver(base, position);
+    onDone(position);
+  }, function () {
+    onDone(null);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -410,7 +481,9 @@ function pack(items) {
 module.exports = {
   RECORD_SIZE: RECORD_SIZE,
   normaliseBase: normaliseBase,
+  candidateUrls: candidateUrls,
   fetchAircraft: fetchAircraft,
+  fetchReceiverPosition: fetchReceiverPosition,
   selectAircraft: selectAircraft,
   pack: pack
 };

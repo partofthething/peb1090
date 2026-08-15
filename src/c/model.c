@@ -50,7 +50,7 @@ void model_save_settings(void) {
 }
 
 void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_seen,
-                        uint16_t data_age_s) {
+                        uint16_t data_age_s, OriginKind origin_kind) {
   size_t records = length / AC_RECORD_SIZE;
   if (records > AC_MAX_AIRCRAFT) {
     records = AC_MAX_AIRCRAFT;
@@ -59,6 +59,7 @@ void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_se
   s_feed.count = records;
   s_feed.total_seen = total_seen;
   s_feed.data_age_s = data_age_s;
+  s_feed.origin_kind = origin_kind;
   s_feed.status = StatusOk;
   s_feed.status_text[0] = '\0';
   s_feed.received_at = time(NULL);

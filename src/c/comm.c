@@ -34,9 +34,11 @@ static void prv_apply_aircraft(DictionaryIterator *iter) {
 
   Tuple *total = dict_find(iter, MESSAGE_KEY_TotalSeen);
   Tuple *age = dict_find(iter, MESSAGE_KEY_DataAgeS);
+  Tuple *origin = dict_find(iter, MESSAGE_KEY_OriginKind);
   model_set_aircraft(payload->value->data, payload->length,
                      total ? total->value->uint16 : 0,
-                     age ? age->value->uint16 : 0);
+                     age ? age->value->uint16 : 0,
+                     origin ? (OriginKind)origin->value->uint8 : OriginGps);
 }
 
 static void prv_apply_status(DictionaryIterator *iter) {

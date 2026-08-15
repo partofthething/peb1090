@@ -35,6 +35,7 @@
       "Count",
       "TotalSeen",
       "DataAgeS",
+      "OriginKind",
       "Units",
       "LabelMode",
       "ReqType",

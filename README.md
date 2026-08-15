@@ -25,6 +25,27 @@ The phone does the fetching, so the watch never talks to your network directly.
 When you are away from home, bring your phone onto the LAN with a VPN and the
 app carries on as if you were at your desk.
 
+## Where the map is centred
+
+The app never makes you wait for a GPS fix. It draws immediately from the best
+position it has and moves to the phone's own once that arrives:
+
+1. **A live GPS fix**, once the phone has one.
+2. **The fallback position** from the settings page, if you typed one in.
+3. **The receiver's own position**, read from the `receiver.json` that sits next
+   to `aircraft.json`. Most setups publish it; it is remembered after the first
+   time, so on later launches the map is up before anything hits the network.
+
+The bottom left of the screen says which of these you are looking at — nothing
+for a real fix, `RX` for the receiver, `FIX` for a position you typed — and the
+marker in the middle changes from a dot to a little aerial when the centre is
+not you. Worth a glance if you are far from home, because aircraft drawn
+overhead are overhead *the receiver*, not you.
+
+If your receiver publishes no position of its own, either type one into the
+settings page or tap **Use my current location** there to fill it in from the
+phone.
+
 ## Controls
 
 | | Map | Detail / list |
@@ -72,8 +93,10 @@ needs enough to draw.
 - **Default label** — flight number, altitude, ground speed, distance, type,
   registration, flight number and altitude, or nothing.
 - **Show at most** — how many aircraft to send. The nearest always win.
-- **Centre on** — the phone's GPS, or a fixed latitude and longitude, which is
-  handy if you would rather centre on the receiver than on yourself.
+- **Centre on** — follow the phone's GPS, or pin the map to the position below
+  and ignore the GPS entirely.
+- **Fallback latitude / longitude** — used until the phone has a fix, and always
+  when centring on a fixed position. Leave blank to use the receiver's own.
 - **Filters** — hide aircraft on the ground, maximum range, minimum altitude,
   and how old a position may be before it is dropped.
 
@@ -90,11 +113,14 @@ node tools/selftest.js              # phone-side logic and the wire layout
 `tools/` holds what you need to work on this without a receiver in the room.
 
 ```sh
-# 25 synthetic aircraft, in the same shape readsb serves
+# 25 synthetic aircraft, in the same shape readsb serves, plus a receiver.json.
+# Pass --no-receiver-position to act like a receiver that publishes no position.
 ./tools/fake_feed.py --lat 47.6062 --lon -122.3321 --port 8080
 
 # Point the emulator at it. The settings page is a data: URI and browsers
 # refuse to open those at the top level, so poke the values in directly.
+# --lat/--lon pin the map; --receiver-lat/--receiver-lon pre-fill the
+# remembered receiver position instead, which is the boot-time fallback.
 pebble kill
 ./tools/seed_emulator_settings.py --server http://localhost:8080 \
     --lat 47.6062 --lon -122.3321
@@ -138,6 +164,7 @@ src/c/units.c      distances, altitudes, callsign padding
 src/c/palette.c    altitude colours, and the black-and-white fallback
 src/pkjs/index.js       polling, location, and talking to the watch
 src/pkjs/feed.js        fetch, project, filter, pack
+src/pkjs/origin.js      which position the map is centred on, and why
 src/pkjs/settings.js    defaults, storage, type coercion
 src/pkjs/config_page.js the settings page, generated and served as a data: URI
 ```

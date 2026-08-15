@@ -21,6 +21,7 @@ import os
 import sys
 
 STORAGE_KEY = "peb1090-settings"
+RECEIVER_CACHE_KEY = "peb1090-receiver-cache"
 UUID = "57a35f0f-c7cc-4b55-8733-42ba6f2e3932"
 SDK_ROOT = os.path.expanduser("~/.local/share/pebble-sdk")
 
@@ -41,6 +42,14 @@ def main():
     parser.add_argument("--label", default="flight")
     parser.add_argument("--refresh", type=int, default=5)
     parser.add_argument("--max-aircraft", type=int, default=30)
+    parser.add_argument(
+        "--receiver-lat",
+        type=float,
+        default=None,
+        help="pre-fill the remembered receiver position, so the boot-time "
+        "fallback draws instantly instead of racing the emulator's geolocation",
+    )
+    parser.add_argument("--receiver-lon", type=float, default=None)
     args = parser.parse_args()
 
     settings = {
@@ -69,6 +78,10 @@ def main():
 
     with dbm.dumb.open(path, "c") as store:
         store[STORAGE_KEY] = json.dumps(settings)
+        if args.receiver_lat is not None and args.receiver_lon is not None:
+            cache = {args.server.rstrip("/"): {"lat": args.receiver_lat, "lon": args.receiver_lon}}
+            store[RECEIVER_CACHE_KEY] = json.dumps(cache)
+            print("remembered receiver at %s,%s" % (args.receiver_lat, args.receiver_lon))
     print("seeded %s\n  %s" % (path, json.dumps(settings)))
     return 0
 

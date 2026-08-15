@@ -86,6 +86,15 @@ typedef enum {
   StatusFetching = 6,   // request in flight, nothing to show yet
 } FeedStatus;
 
+// What the map is centred on. The phone falls back to the receiver's own
+// position while the GPS is still settling, so the watch has to be able to say
+// that the middle of the screen is not necessarily you.
+typedef enum {
+  OriginGps = 0,      // a live fix from the phone
+  OriginFixed = 1,    // the position typed into the settings page
+  OriginReceiver = 2, // the receiver's own position, from receiver.json
+} OriginKind;
+
 // ---------------------------------------------------------------------------
 // Settings that live on the watch. Everything else (server URL, poll interval,
 // filters) only matters to the phone and is kept in the phone's localStorage.
@@ -124,6 +133,7 @@ typedef struct {
   uint8_t count;      // records actually present in `aircraft`
   uint16_t total_seen; // aircraft the server knows about, may exceed `count`
   uint16_t data_age_s; // age of the server snapshot when the phone sent it
+  OriginKind origin_kind; // what the centre of the map represents
   FeedStatus status;
   char status_text[48];
   time_t received_at; // watch clock when this snapshot landed, 0 if never
@@ -138,7 +148,7 @@ void model_save_settings(void);
 
 // Replace the aircraft table from a freshly received payload.
 void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_seen,
-                        uint16_t data_age_s);
+                        uint16_t data_age_s, OriginKind origin_kind);
 void model_set_status(FeedStatus status, const char *text);
 
 // Look an aircraft up by ICAO address so a detail view can follow it across

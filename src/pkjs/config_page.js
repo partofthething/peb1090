@@ -35,8 +35,8 @@ var SELECTS = {
     ['none', 'No label']
   ],
   locationSource: [
-    ['gps', 'Phone GPS'],
-    ['fixed', 'Fixed position']
+    ['gps', 'Phone GPS, when it has one'],
+    ['fixed', 'Always the position below']
   ]
 };
 
@@ -115,9 +115,13 @@ var STYLE = [
   '.hint{margin:6px 0 0;font-size:12px;color:#7c8794}',
   '.actions{position:fixed;left:0;right:0;bottom:0;padding:14px 20px;background:#171d24;',
   'border-top:1px solid #232c36;display:flex;gap:12px}',
-  'button{flex:1;padding:14px;font-size:16px;font-weight:600;border:0;border-radius:9px}',
+  '.actions button{flex:1;padding:14px;font-size:16px;font-weight:600;border:0;',
+  'border-radius:9px}',
   '#save{background:#2f7fc4;color:#fff}',
-  '#reset{background:#252d36;color:#c3cdd8;flex:0 0 40%}'
+  '#reset{background:#252d36;color:#c3cdd8;flex:0 0 40%}',
+  'button.inline{width:100%;padding:11px 12px;font-size:15px;color:#9ec8ea;',
+  'background:#1b222a;border:1px solid #2c3742;border-radius:8px}',
+  'button.inline:disabled{color:#7c8794}'
 ].join('');
 
 function render(settings, defaults) {
@@ -137,10 +141,15 @@ function render(settings, defaults) {
       select('maxAircraft', 'Show at most', settings.maxAircraft,
         'The nearest aircraft are always the ones kept.')) +
     section('Position',
-      select('locationSource', 'Centre on', settings.locationSource) +
-      text('fixedLat', 'Latitude', settings.fixedLat, '47.6062', null, 'text') +
-      text('fixedLon', 'Longitude', settings.fixedLon, '-122.3321',
-        'Only used when centring on a fixed position, e.g. your receiver.', 'text')) +
+      select('locationSource', 'Centre on', settings.locationSource,
+        'The map draws straight away from a fallback position and moves to the ' +
+        'phone\'s own once it has a fix, rather than waiting on the GPS.') +
+      text('fixedLat', 'Fallback latitude', settings.fixedLat, '47.6062', null, 'text') +
+      text('fixedLon', 'Fallback longitude', settings.fixedLon, '-122.3321',
+        'Leave both blank and the receiver\'s own position is used, if it ' +
+        'publishes one in receiver.json.', 'text') +
+      '<div class="field"><button type="button" class="inline" id="useHere">' +
+      'Use my current location</button></div>') +
     section('Filters',
       toggle('hideGround', 'Hide aircraft on the ground', settings.hideGround) +
       text('maxRange', 'Maximum range', settings.maxRange, '0', '0 for no limit.', 'number') +
@@ -169,6 +178,18 @@ function render(settings, defaults) {
     '  });',
     '  return out;',
     '}',
+    'document.getElementById("useHere").addEventListener("click",function(){',
+    '  var b=this;',
+    '  if(!navigator.geolocation){b.textContent="Location unavailable here";return;}',
+    '  b.disabled=true; b.textContent="Locating...";',
+    '  navigator.geolocation.getCurrentPosition(function(p){',
+    '    set("fixedLat",p.coords.latitude.toFixed(5));',
+    '    set("fixedLon",p.coords.longitude.toFixed(5));',
+    '    b.disabled=false; b.textContent="Use my current location";',
+    '  },function(){',
+    '    b.disabled=false; b.textContent="Could not get a location";',
+    '  },{enableHighAccuracy:false,timeout:15000,maximumAge:60000});',
+    '});',
     'document.getElementById("reset").addEventListener("click",function(){',
     '  Object.keys(DEFAULTS).forEach(function(k){set(k,DEFAULTS[k]);});',
     '});',

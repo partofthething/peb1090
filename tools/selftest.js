@@ -9,8 +9,55 @@
 
 var assert = require('assert');
 
+// feed.js caches the working data path and the receiver position in
+// localStorage, which node has no notion of.
+global.localStorage = (function () {
+  var store = {};
+  return {
+    getItem: function (key) { return key in store ? store[key] : null; },
+    setItem: function (key, value) { store[key] = String(value); },
+    removeItem: function (key) { delete store[key]; }
+  };
+})();
+
+// Enough XMLHttpRequest for feed.js, on top of node's http client, so the
+// probing and caching can be tested against a server that really answers.
+global.XMLHttpRequest = function () {
+  var self = this;
+  this.status = 0;
+  this.responseText = '';
+  this.timeout = 0;
+
+  this.open = function (method, url) {
+    self._method = method;
+    self._url = url;
+  };
+
+  this.send = function () {
+    var request = require('http').get(self._url, { timeout: self.timeout }, function (response) {
+      var body = '';
+      response.on('data', function (chunk) { body += chunk; });
+      response.on('end', function () {
+        self.status = response.statusCode;
+        self.responseText = body;
+        if (self.onload) { self.onload(); }
+        if (self.onloadend) { self.onloadend(); }
+      });
+    });
+    request.on('timeout', function () {
+      request.destroy();
+      if (self.ontimeout) { self.ontimeout(); }
+    });
+    request.on('error', function () {
+      if (self.onerror) { self.onerror(); }
+      if (self.onloadend) { self.onloadend(); }
+    });
+  };
+};
+
 var feed = require('../src/pkjs/feed');
 var settings = require('../src/pkjs/settings');
+var origin = require('../src/pkjs/origin');
 var configPage = require('../src/pkjs/config_page');
 
 var failures = 0;
@@ -192,6 +239,93 @@ check('a bare host gains a scheme', function () {
   assert.strictEqual(feed.normaliseBase('  '), '');
 });
 
+check('the usual front-ends are probed for aircraft.json', function () {
+  var urls = feed.candidateUrls({ serverUrl: 'pi.local:8080', dataPath: '' });
+  assert.ok(urls.indexOf('http://pi.local:8080/data/aircraft.json') !== -1);
+  assert.ok(urls.indexOf('http://pi.local:8080/tar1090/data/aircraft.json') !== -1);
+});
+
+check('receiver.json is looked for beside aircraft.json', function () {
+  var urls = feed.candidateUrls({ serverUrl: 'pi.local:8080', dataPath: '' }, 'receiver.json');
+  assert.ok(urls.indexOf('http://pi.local:8080/data/receiver.json') !== -1);
+  assert.ok(urls.indexOf('http://pi.local:8080/tar1090/data/receiver.json') !== -1);
+  urls.forEach(function (url) {
+    assert.ok(/\/receiver\.json$/.test(url), url + ' is not a receiver.json');
+  });
+});
+
+check('an explicit data path still yields its sibling receiver.json', function () {
+  var settings = { serverUrl: 'http://pi.local', dataPath: '/weird/place/aircraft.json' };
+  assert.deepStrictEqual(feed.candidateUrls(settings),
+    ['http://pi.local/weird/place/aircraft.json']);
+  assert.deepStrictEqual(feed.candidateUrls(settings, 'receiver.json'),
+    ['http://pi.local/weird/place/receiver.json']);
+});
+
+check('a base URL pointing straight at a json file works both ways', function () {
+  var settings = { serverUrl: 'http://pi.local/x/aircraft.json', dataPath: '' };
+  assert.deepStrictEqual(feed.candidateUrls(settings), ['http://pi.local/x/aircraft.json']);
+  assert.deepStrictEqual(feed.candidateUrls(settings, 'receiver.json'),
+    ['http://pi.local/x/receiver.json']);
+});
+
+console.log('choosing what to centre on');
+
+var GPS = { lat: 51.5, lon: -0.12 };
+var RECEIVER = { lat: 47.6, lon: -122.3 };
+var TYPED = { fixedLat: '40.7', fixedLon: '-74.0' };
+
+function withSettings(extra) {
+  var merged = { locationSource: 'gps', fixedLat: '', fixedLon: '' };
+  Object.keys(extra || {}).forEach(function (key) { merged[key] = extra[key]; });
+  return merged;
+}
+
+check('a GPS fix wins when there is one', function () {
+  var chosen = origin.chooseOrigin(withSettings(TYPED), GPS, RECEIVER);
+  assert.strictEqual(chosen.kind, origin.ORIGIN_GPS);
+  assert.strictEqual(chosen.lat, GPS.lat);
+});
+
+check('the receiver stands in before the first fix', function () {
+  var chosen = origin.chooseOrigin(withSettings(), null, RECEIVER);
+  assert.strictEqual(chosen.kind, origin.ORIGIN_RECEIVER);
+  assert.strictEqual(chosen.lat, RECEIVER.lat);
+});
+
+check('a typed position beats the receiver before the first fix', function () {
+  var chosen = origin.chooseOrigin(withSettings(TYPED), null, RECEIVER);
+  assert.strictEqual(chosen.kind, origin.ORIGIN_FIXED);
+  assert.strictEqual(chosen.lat, 40.7);
+});
+
+check('a fixed centre never falls back to the GPS', function () {
+  var settings = withSettings(TYPED);
+  settings.locationSource = 'fixed';
+  var chosen = origin.chooseOrigin(settings, GPS, RECEIVER);
+  assert.strictEqual(chosen.kind, origin.ORIGIN_FIXED);
+  assert.strictEqual(chosen.lat, 40.7);
+});
+
+check('a fixed centre with nothing typed in has nowhere to go', function () {
+  var settings = withSettings();
+  settings.locationSource = 'fixed';
+  assert.strictEqual(origin.chooseOrigin(settings, GPS, RECEIVER), null);
+});
+
+check('with no fix, no typed position and no receiver there is no centre', function () {
+  assert.strictEqual(origin.chooseOrigin(withSettings(), null, null), null);
+});
+
+check('nonsense coordinates are ignored rather than plotted', function () {
+  assert.strictEqual(
+    origin.chooseOrigin(withSettings({ fixedLat: 'north', fixedLon: 'ish' }), null, null), null);
+  assert.strictEqual(
+    origin.chooseOrigin(withSettings({ fixedLat: '999', fixedLon: '0' }), null, null), null);
+  assert.strictEqual(origin.chooseOrigin(withSettings(), { lat: NaN, lon: 0 }, RECEIVER).kind,
+    origin.ORIGIN_RECEIVER, 'a broken fix falls through to the receiver');
+});
+
 console.log('settings');
 
 check('config page values are coerced back to their types', function () {
@@ -244,5 +378,126 @@ check('the return URL is recovered from the emulator query', function () {
   assert.strictEqual(/[?&]return_to=([^&]+)/.exec(phone), null, 'phones get no return_to');
 });
 
-console.log(failures ? '\n' + failures + ' failing' : '\nall good');
-process.exit(failures ? 1 : 0);
+// ---------------------------------------------------------------------------
+// Against a server that actually answers, so the probing, the validation and
+// the caching are exercised rather than assumed.
+// ---------------------------------------------------------------------------
+
+var http = require('http');
+
+function serve(routes, andThen) {
+  var server = http.createServer(function (request, response) {
+    var body = routes[request.url.split('?')[0]];
+    if (body === undefined) {
+      response.writeHead(404);
+      response.end('nope');
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(body));
+  });
+  server.listen(0, '127.0.0.1', function () {
+    andThen(server, 'http://127.0.0.1:' + server.address().port);
+  });
+}
+
+function checkAsync(name, run, done) {
+  run(function (error) {
+    if (error) {
+      failures++;
+      console.log('  FAIL ' + name + '\n       ' + error.message);
+    } else {
+      console.log('  ok   ' + name);
+    }
+    done();
+  });
+}
+
+var asyncChecks = [
+  function (done) {
+    checkAsync('receiver.json is found even when it is not at the first path tried', function (finish) {
+      serve({ '/tar1090/data/receiver.json': { version: 'x', lat: 47.6062, lon: -122.3321 } },
+        function (server, base) {
+          feed.fetchReceiverPosition({ serverUrl: base, dataPath: '' }, function (position) {
+            server.close();
+            try {
+              assert.ok(position, 'nothing came back');
+              assert.strictEqual(position.lat, 47.6062);
+              assert.strictEqual(position.lon, -122.3321);
+              finish(null);
+            } catch (e) {
+              finish(e);
+            }
+          });
+        });
+    }, done);
+  },
+
+  function (done) {
+    checkAsync('a receiver with no position configured yields nothing', function (finish) {
+      // Serves receiver.json happily, just without coordinates in it.
+      serve({ '/data/receiver.json': { version: 'x', refresh: 1000, history: 24 } },
+        function (server, base) {
+          feed.fetchReceiverPosition({ serverUrl: base, dataPath: '' }, function (position) {
+            server.close();
+            try {
+              assert.strictEqual(position, null);
+              finish(null);
+            } catch (e) {
+              finish(e);
+            }
+          });
+        });
+    }, done);
+  },
+
+  function (done) {
+    checkAsync('the receiver position is remembered for next time', function (finish) {
+      serve({ '/data/receiver.json': { lat: 10, lon: 20 } }, function (server, base) {
+        var settings = { serverUrl: base, dataPath: '' };
+        feed.fetchReceiverPosition(settings, function () {
+          // With the server gone, only the cache can answer.
+          server.close(function () {
+            feed.fetchReceiverPosition(settings, function (position) {
+              try {
+                assert.ok(position, 'the cache did not answer');
+                assert.strictEqual(position.lat, 10);
+                assert.strictEqual(position.lon, 20);
+                finish(null);
+              } catch (e) {
+                finish(e);
+              }
+            });
+          });
+        });
+      });
+    }, done);
+  },
+
+  function (done) {
+    checkAsync('a server that is not there reports back rather than hanging', function (finish) {
+      // Port 1 refuses immediately on every platform worth worrying about.
+      feed.fetchAircraft({ serverUrl: 'http://127.0.0.1:1', dataPath: '' }, function () {
+        finish(new Error('claimed to have fetched something'));
+      }, function (reason, kind) {
+        try {
+          assert.strictEqual(kind, 'network');
+          assert.ok(reason, 'no reason given');
+          finish(null);
+        } catch (e) {
+          finish(e);
+        }
+      });
+    }, done);
+  }
+];
+
+console.log('against a live server');
+
+(function runNext(index) {
+  if (index >= asyncChecks.length) {
+    console.log(failures ? '\n' + failures + ' failing' : '\nall good');
+    process.exit(failures ? 1 : 0);
+  }
+  asyncChecks[index](function () { runNext(index + 1); });
+})(0);

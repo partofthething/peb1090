@@ -4,6 +4,7 @@
 var settingsModule = require('./settings');
 var configPage = require('./config_page');
 var feed = require('./feed');
+var originModule = require('./origin');
 
 // Mirrors FeedStatus in src/c/model.h.
 var STATUS = {
@@ -24,6 +25,9 @@ var REQ_REFRESH = 2;
 var state = {
   settings: settingsModule.DEFAULTS,
   position: null,
+  receiver: null,
+  receiverPending: false,
+  receiverChecked: false,
   locating: true,
   maxRecords: 30,
   timer: null,
@@ -68,14 +72,15 @@ function sendStatus(status, detail) {
   }, 'status');
 }
 
-function sendAircraft(bytes, count, total, dataAge) {
+function sendAircraft(bytes, count, total, dataAge, originKind) {
   state.lastStatus = STATUS.ok + '|';
   send({
     MsgType: MSG_AIRCRAFT,
     Payload: bytes,
     Count: count,
     TotalSeen: Math.min(total, 65535),
-    DataAgeS: Math.min(Math.round(dataAge), 65535)
+    DataAgeS: Math.min(Math.round(dataAge), 65535),
+    OriginKind: originKind
   }, 'aircraft');
 }
 
@@ -84,15 +89,16 @@ function sendAircraft(bytes, count, total, dataAge) {
 // ---------------------------------------------------------------------------
 
 function origin() {
-  if (state.settings.locationSource === 'fixed') {
-    var lat = parseFloat(state.settings.fixedLat);
-    var lon = parseFloat(state.settings.fixedLon);
-    if (isFinite(lat) && isFinite(lon)) {
-      return { lat: lat, lon: lon };
-    }
-    return null;
-  }
-  return state.position;
+  return originModule.chooseOrigin(state.settings, state.position, state.receiver);
+}
+
+// Roughly 200 m, past which it is worth redrawing rather than waiting for the
+// next scheduled poll.
+var SIGNIFICANT_MOVE_DEG = 0.002;
+
+function movedSignificantly(before, after) {
+  return !before || Math.abs(before.lat - after.lat) > SIGNIFICANT_MOVE_DEG ||
+    Math.abs(before.lon - after.lon) > SIGNIFICANT_MOVE_DEG;
 }
 
 function startLocation() {
@@ -107,8 +113,14 @@ function startLocation() {
   state.locating = state.position === null;
   state.watchId = navigator.geolocation.watchPosition(
     function (fix) {
+      var previous = state.position;
       state.position = { lat: fix.coords.latitude, lon: fix.coords.longitude };
       state.locating = false;
+      // The first fix replaces a receiver-centred map, so redraw at once
+      // instead of leaving the wrong centre up until the next poll.
+      if (movedSignificantly(previous, state.position)) {
+        poll();
+      }
     },
     function (error) {
       console.log('peb1090: location error ' + error.code + ' ' + error.message);
@@ -117,6 +129,26 @@ function startLocation() {
     // Aircraft are miles away, so a coarse fix is plenty and much cheaper.
     { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 }
   );
+}
+
+// Ask the receiver where it is, then retry whatever was waiting on it. Asked at
+// most once per session: a receiver that publishes no position never will, and
+// probing every candidate URL on every poll would be pure waste.
+function learnReceiverPosition(andThen) {
+  if (state.receiverPending || state.receiverChecked) {
+    return;
+  }
+  state.receiverPending = true;
+  feed.fetchReceiverPosition(state.settings, function (position) {
+    state.receiverPending = false;
+    state.receiverChecked = true;
+    state.receiver = position;
+    if (position) {
+      andThen();
+    } else {
+      console.log('peb1090: the receiver publishes no position of its own');
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +177,10 @@ function poll() {
 
   var here = origin();
   if (!here) {
+    // Nothing to centre on yet. Go and ask the receiver where it is, and draw
+    // from there as soon as it answers rather than sitting on the GPS.
     sendStatus(state.locating ? STATUS.locating : STATUS.noLocation, '');
+    learnReceiverPosition(poll);
     return;
   }
 
@@ -156,7 +191,7 @@ function poll() {
     var limit = Math.min(state.settings.maxAircraft, state.maxRecords);
     var result = feed.selectAircraft(json, here, state.settings, limit);
     var age = json.now ? Math.max(0, Date.now() / 1000 - json.now) : 0;
-    sendAircraft(feed.pack(result.visible), result.visible.length, result.total, age);
+    sendAircraft(feed.pack(result.visible), result.visible.length, result.total, age, here.kind);
   }, function (reason, kind) {
     state.fetching = false;
     if (kind === 'noServer') {
@@ -226,6 +261,9 @@ Pebble.addEventListener('webviewclosed', function (event) {
   state.settings = settingsModule.merge(state.settings, incoming);
   settingsModule.save(state.settings);
   state.lastStatus = null;
+  // A new server URL means a different receiver, somewhere else.
+  state.receiver = null;
+  state.receiverChecked = false;
   sendConfig();
   startLocation();
   restartPolling();

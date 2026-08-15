@@ -252,22 +252,42 @@ static void prv_draw_north_marker(GContext *ctx) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
+// A little aerial, for when the middle of the map is the receiver rather than
+// us: a mast with two rays coming off the top.
+static void prv_draw_antenna(GContext *ctx, GPoint at) {
+  graphics_context_set_stroke_color(ctx, palette_own_position());
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(at.x, at.y - 5), GPoint(at.x, at.y + 4));
+  graphics_draw_line(ctx, GPoint(at.x, at.y - 5), GPoint(at.x - 4, at.y - 1));
+  graphics_draw_line(ctx, GPoint(at.x, at.y - 5), GPoint(at.x + 4, at.y - 1));
+}
+
 static void prv_draw_own_position(GContext *ctx) {
   GPoint me = GPoint(s_map_centre.x + s_pan_x, s_map_centre.y + s_pan_y);
+  bool is_us = model_feed()->origin_kind == OriginGps;
 
   // In north-up mode a wedge shows which way we are facing. In heading-up mode
-  // that is always straight up, so the wedge would say nothing.
-  if (s_heading_valid && s_view_angle == 0) {
+  // that is always straight up, so the wedge would say nothing. And if the
+  // centre is not us, our facing has nothing to do with it.
+  if (is_us && s_heading_valid && s_view_angle == 0) {
     graphics_context_set_stroke_color(ctx, palette_own_position());
     graphics_context_set_stroke_width(ctx, 1);
     graphics_draw_line(ctx, me, prv_polar(me, 16, s_heading));
   }
 
-  graphics_context_set_fill_color(ctx, palette_own_position());
-  graphics_fill_circle(ctx, me, 3);
-  graphics_context_set_stroke_color(ctx, palette_background());
-  graphics_draw_circle(ctx, me, 5);
+  // Clear the middle either way, so the marker is not read against a range ring.
+  graphics_context_set_fill_color(ctx, palette_background());
+  graphics_fill_circle(ctx, me, 5);
+
+  if (is_us) {
+    graphics_context_set_fill_color(ctx, palette_own_position());
+    graphics_fill_circle(ctx, me, 3);
+  } else {
+    prv_draw_antenna(ctx, me);
+  }
+
   graphics_context_set_stroke_color(ctx, palette_own_position());
+  graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_circle(ctx, me, 6);
 }
 
@@ -509,14 +529,28 @@ static void prv_draw_hud(GContext *ctx) {
   graphics_draw_text(ctx, right, font, top_left, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentRight, NULL);
 
-  // Bottom left: how stale the picture is. Bottom right: map orientation.
-  char age[20] = "--";
+  // Bottom left: how stale the picture is, and what it is centred on when that
+  // is not simply us. Bottom right: map orientation.
+  char age[32] = "--";
   if (feed->received_at != 0) {
     int elapsed = (int)(time(NULL) - feed->received_at) + feed->data_age_s;
+    char elapsed_text[16];
     if (elapsed < 90) {
-      snprintf(age, sizeof(age), "%ds", elapsed);
+      snprintf(elapsed_text, sizeof(elapsed_text), "%ds", elapsed);
     } else {
-      snprintf(age, sizeof(age), "%dm", elapsed / 60);
+      snprintf(elapsed_text, sizeof(elapsed_text), "%dm", elapsed / 60);
+    }
+    switch (feed->origin_kind) {
+      case OriginReceiver:
+        snprintf(age, sizeof(age), "RX %s", elapsed_text);
+        break;
+      case OriginFixed:
+        snprintf(age, sizeof(age), "FIX %s", elapsed_text);
+        break;
+      case OriginGps:
+      default:
+        snprintf(age, sizeof(age), "%s", elapsed_text);
+        break;
     }
   }
   graphics_draw_text(ctx, age, font, bottom_left, GTextOverflowModeTrailingEllipsis,

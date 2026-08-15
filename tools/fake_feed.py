@@ -102,15 +102,20 @@ class Fleet:
         }
 
 
-def make_handler(fleet):
+def make_handler(fleet, receiver):
     class Handler(BaseHTTPRequestHandler):
         # Answer on every path a real front-end might use, so the app's
         # auto-detection has something to find.
         def do_GET(self):
-            if not self.path.split("?")[0].endswith("/data/aircraft.json"):
+            path = self.path.split("?")[0]
+            if path.endswith("/data/aircraft.json"):
+                payload = fleet.snapshot()
+            elif path.endswith("/data/receiver.json"):
+                payload = receiver
+            else:
                 self.send_error(404, "Not Found")
                 return
-            body = json.dumps(fleet.snapshot()).encode()
+            body = json.dumps(payload).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -131,10 +136,20 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--count", type=int, default=25)
     parser.add_argument("--seed", type=int, default=1090)
+    parser.add_argument(
+        "--no-receiver-position",
+        action="store_true",
+        help="serve receiver.json without lat/lon, like a receiver that has none configured",
+    )
     args = parser.parse_args()
 
+    receiver = {"version": "fake", "refresh": 1000, "history": 24}
+    if not args.no_receiver_position:
+        receiver["lat"] = args.lat
+        receiver["lon"] = args.lon
+
     fleet = Fleet(args.lat, args.lon, args.count, args.seed)
-    server = ThreadingHTTPServer(("", args.port), make_handler(fleet))
+    server = ThreadingHTTPServer(("", args.port), make_handler(fleet, receiver))
     print(
         "fake_feed: %d aircraft around %.4f,%.4f on "
         "http://localhost:%d/data/aircraft.json"
