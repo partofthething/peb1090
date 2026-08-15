@@ -263,32 +263,40 @@ function fetchAircraft(settings, onSuccess, onError) {
 }
 
 // The receiver's own position, from the receiver.json that sits next to
-// aircraft.json. Most setups publish it; those that do not simply return null
-// and the app falls back to whatever the user typed in.
+// aircraft.json. Most setups publish it; those that do not simply yield null.
+//
+// onDone(position, settled) - `settled` distinguishes "the receiver answered,
+// and it has no position to give" from "could not reach it". Only the first is
+// a final answer; treating a network blip as final would leave the app with no
+// fallback for the rest of the session.
 function fetchReceiverPosition(settings, onDone) {
   var base = normaliseBase(settings.serverUrl);
   if (!base) {
-    onDone(null);
+    onDone(null, true);
     return;
   }
 
   var cached = readCachedReceiver(base);
   if (cached) {
-    onDone(cached);
+    onDone(cached, true);
     return;
   }
 
   fetchFirstMatch(candidateUrls(settings, 'receiver.json'), function (json) {
-    // A receiver with no position configured still serves receiver.json, just
-    // without lat/lon, so accepting it would cache a useless answer.
-    return typeof json.lat === 'number' && typeof json.lon === 'number' &&
-      isFinite(json.lat) && isFinite(json.lon);
+    // Anything that parses as a JSON object at this path is receiver.json; a
+    // receiver with no position still serves one, just without coordinates.
+    return typeof json === 'object';
   }, function (json) {
-    var position = { lat: json.lat, lon: json.lon };
-    cacheReceiver(base, position);
-    onDone(position);
+    if (typeof json.lat === 'number' && typeof json.lon === 'number' &&
+        isFinite(json.lat) && isFinite(json.lon)) {
+      var position = { lat: json.lat, lon: json.lon };
+      cacheReceiver(base, position);
+      onDone(position, true);
+    } else {
+      onDone(null, true);
+    }
   }, function () {
-    onDone(null);
+    onDone(null, false);
   });
 }
 

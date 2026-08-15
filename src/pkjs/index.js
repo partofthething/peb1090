@@ -29,7 +29,11 @@ var state = {
   receiverPending: false,
   receiverChecked: false,
   locating: true,
-  maxRecords: 30,
+  locatingSince: 0,
+  // Deliberately small until the watch says what its AppMessage inbox can
+  // actually hold. Guessing high risks a first message too big to be delivered
+  // at all, which on the tighter watches means nothing ever appears.
+  maxRecords: 12,
   timer: null,
   watchId: null,
   fetching: false,
@@ -96,6 +100,9 @@ function origin() {
 // next scheduled poll.
 var SIGNIFICANT_MOVE_DEG = 0.002;
 
+// How long "Finding you..." stays honest before it becomes "No location".
+var LOCATING_PATIENCE_MS = 45000;
+
 function movedSignificantly(before, after) {
   return !before || Math.abs(before.lat - after.lat) > SIGNIFICANT_MOVE_DEG ||
     Math.abs(before.lon - after.lon) > SIGNIFICANT_MOVE_DEG;
@@ -111,6 +118,7 @@ function startLocation() {
   }
 
   state.locating = state.position === null;
+  state.locatingSince = Date.now();
   state.watchId = navigator.geolocation.watchPosition(
     function (fix) {
       var previous = state.position;
@@ -131,22 +139,25 @@ function startLocation() {
   );
 }
 
-// Ask the receiver where it is, then retry whatever was waiting on it. Asked at
-// most once per session: a receiver that publishes no position never will, and
-// probing every candidate URL on every poll would be pure waste.
+// Ask the receiver where it is, then retry whatever was waiting on it. Stops
+// asking once the receiver has actually answered - a receiver that publishes no
+// position never will, and probing every candidate URL on every poll is waste -
+// but a failure to reach it is not an answer, so that one gets tried again.
 function learnReceiverPosition(andThen) {
   if (state.receiverPending || state.receiverChecked) {
     return;
   }
   state.receiverPending = true;
-  feed.fetchReceiverPosition(state.settings, function (position) {
+  feed.fetchReceiverPosition(state.settings, function (position, settled) {
     state.receiverPending = false;
-    state.receiverChecked = true;
+    state.receiverChecked = settled;
     state.receiver = position;
     if (position) {
       andThen();
-    } else {
+    } else if (settled) {
       console.log('peb1090: the receiver publishes no position of its own');
+    } else {
+      console.log('peb1090: could not reach the receiver, will try again');
     }
   });
 }
@@ -179,7 +190,12 @@ function poll() {
   if (!here) {
     // Nothing to centre on yet. Go and ask the receiver where it is, and draw
     // from there as soon as it answers rather than sitting on the GPS.
-    sendStatus(state.locating ? STATUS.locating : STATUS.noLocation, '');
+    // "Finding you..." stops being true after a while: some hosts never call
+    // the geolocation callbacks back at all, and a screen that says it is still
+    // looking forever tells the user nothing they can act on.
+    var stillLooking = state.locating &&
+      (Date.now() - state.locatingSince) < LOCATING_PATIENCE_MS;
+    sendStatus(stillLooking ? STATUS.locating : STATUS.noLocation, '');
     learnReceiverPosition(poll);
     return;
   }
@@ -225,7 +241,7 @@ Pebble.addEventListener('ready', function () {
 
 Pebble.addEventListener('appmessage', function (event) {
   var payload = event.payload || {};
-  if (payload.MaxRecords) {
+  if (typeof payload.MaxRecords === 'number' && payload.MaxRecords > 0) {
     state.maxRecords = payload.MaxRecords;
   }
   if (payload.ReqType === REQ_HELLO) {

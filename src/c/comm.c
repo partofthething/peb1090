@@ -109,9 +109,15 @@ void comm_init(void) {
     return;
   }
 
-  // Never promise the phone more than the inbox we actually got.
+  // Never promise the phone more than the inbox we actually got. A watch that
+  // asked for nothing would be told nothing, so the floor is one aircraft: on a
+  // tiny inbox that is still better than a message that gets dropped whole.
   uint32_t usable = inbox > INBOX_SLACK ? inbox - INBOX_SLACK : 0;
-  model_set_max_records(usable / AC_RECORD_SIZE);
+  uint32_t records = usable / AC_RECORD_SIZE;
+  model_set_max_records(records < 1 ? 1 : records);
+
+  APP_LOG(APP_LOG_LEVEL_INFO, "inbox %d of %d bytes, room for %d aircraft", (int)inbox,
+          (int)available, (int)model_max_records());
 }
 
 void comm_deinit(void) {
