@@ -7,12 +7,14 @@
 #if PBL_DISPLAY_WIDTH >= 200
 #define HEADER_H 34
 #define ROW_H 26
+#define LABEL_LINE_H 17
 #define HEADER_FONT FONT_KEY_GOTHIC_24_BOLD
 #define VALUE_FONT FONT_KEY_GOTHIC_18
 #define SIDE_INSET PBL_IF_ROUND_ELSE(26, 8)
 #else
 #define HEADER_H 26
 #define ROW_H 20
+#define LABEL_LINE_H 14
 #define HEADER_FONT FONT_KEY_GOTHIC_18_BOLD
 #define VALUE_FONT FONT_KEY_GOTHIC_14
 #define SIDE_INSET PBL_IF_ROUND_ELSE(26, 5)
@@ -165,39 +167,102 @@ static void prv_rebuild(void) {
   prv_add_row("SEEN", value);
 }
 
+// Most rows read best as a label on the left and its value on the right. Some
+// values are simply too long for that - an operator's full registered name runs
+// to twenty-odd characters - and squeezing one in would either clip it or run
+// it back over its own label. Those get the label on one line and the value
+// wrapped underneath, across the full width.
+//
+// Measured rather than decided per field, so it holds for whatever a receiver
+// happens to serve and on a 144 pixel screen as well as a 200 pixel one.
+
+#define LABEL_GAP 8
+
+static int16_t prv_value_height(const char *value, GFont value_font, int16_t width) {
+  GSize size = graphics_text_layout_get_content_size(
+      value, value_font, GRect(0, 0, width, 200), GTextOverflowModeWordWrap,
+      GTextAlignmentLeft);
+  return size.h;
+}
+
+static bool prv_row_stacks(const DetailRow *row, GFont label_font, GFont value_font,
+                           int16_t width) {
+  if (row->label[0] == '\0') {
+    return false;
+  }
+  GRect measure = GRect(0, 0, width, 100);
+  GSize label = graphics_text_layout_get_content_size(row->label, label_font, measure,
+                                                      GTextOverflowModeTrailingEllipsis,
+                                                      GTextAlignmentLeft);
+  GSize value = graphics_text_layout_get_content_size(row->value, value_font, measure,
+                                                      GTextOverflowModeTrailingEllipsis,
+                                                      GTextAlignmentLeft);
+  return label.w + LABEL_GAP + value.w > width;
+}
+
+static int16_t prv_row_height(const DetailRow *row, GFont label_font, GFont value_font,
+                              int16_t width) {
+  if (!prv_row_stacks(row, label_font, value_font, width)) {
+    return ROW_H;
+  }
+  return LABEL_LINE_H + prv_value_height(row->value, value_font, width) + 2;
+}
+
+static int16_t prv_content_height(int16_t width) {
+  GFont label_font = fonts_get_system_font(LABEL_FONT);
+  GFont value_font = fonts_get_system_font(VALUE_FONT);
+  int16_t text_width = width - 2 * SIDE_INSET;
+
+  int16_t height = HEADER_H;
+  for (int i = 0; i < s_row_count; i++) {
+    height += prv_row_height(&s_rows[i], label_font, value_font, text_width);
+  }
+  return height + 6;
+}
+
 static void prv_content_update(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   GFont label_font = fonts_get_system_font(LABEL_FONT);
   GFont value_font = fonts_get_system_font(VALUE_FONT);
+  int16_t text_width = bounds.size.w - 2 * SIDE_INSET;
 
   graphics_context_set_text_color(ctx, s_header_color);
   graphics_draw_text(ctx, s_header, fonts_get_system_font(HEADER_FONT),
-                     GRect(SIDE_INSET, -3, bounds.size.w - 2 * SIDE_INSET, HEADER_H),
+                     GRect(SIDE_INSET, -3, text_width, HEADER_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   graphics_context_set_stroke_color(ctx, s_header_color);
   graphics_draw_line(ctx, GPoint(SIDE_INSET, HEADER_H - 3),
                      GPoint(bounds.size.w - SIDE_INSET, HEADER_H - 3));
 
+  int16_t y = HEADER_H;
   for (int i = 0; i < s_row_count; i++) {
-    int16_t y = HEADER_H + i * ROW_H;
-    GRect row = GRect(SIDE_INSET, y, bounds.size.w - 2 * SIDE_INSET, ROW_H);
+    const DetailRow *row = &s_rows[i];
+    bool stacked = prv_row_stacks(row, label_font, value_font, text_width);
 
     graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite));
-    graphics_draw_text(ctx, s_rows[i].label, label_font, GRect(row.origin.x, row.origin.y + 2,
-                                                               row.size.w, ROW_H),
+    graphics_draw_text(ctx, row->label, label_font,
+                       GRect(SIDE_INSET, y + (stacked ? 0 : 2), text_width, ROW_H),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
     graphics_context_set_text_color(ctx, palette_label());
-    graphics_draw_text(ctx, s_rows[i].value, value_font, GRect(row.origin.x, row.origin.y - 2,
-                                                               row.size.w, ROW_H),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    if (stacked) {
+      graphics_draw_text(ctx, row->value, value_font,
+                         GRect(SIDE_INSET, y + LABEL_LINE_H - 4, text_width,
+                               prv_value_height(row->value, value_font, text_width) + 4),
+                         GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+    } else {
+      graphics_draw_text(ctx, row->value, value_font, GRect(SIDE_INSET, y - 2, text_width, ROW_H),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    }
+
+    y += prv_row_height(row, label_font, value_font, text_width);
   }
 }
 
 static void prv_resize_content(void) {
   GRect bounds = layer_get_bounds(scroll_layer_get_layer(s_scroll));
-  int16_t height = HEADER_H + s_row_count * ROW_H + 6;
+  int16_t height = prv_content_height(bounds.size.w);
   if (height < bounds.size.h) {
     height = bounds.size.h;
   }

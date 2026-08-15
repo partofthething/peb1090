@@ -19,11 +19,32 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 EARTH_RADIUS_M = 6371000.0
 
 AIRLINES = ["UAL", "ASA", "DAL", "AAL", "SWA", "JBU", "QXE", "FDX", "UPS"]
-TYPES = ["B738", "A320", "B739", "A321", "E75L", "B77W", "A319", "CRJ9", "B763"]
+
+# (type, description, operator), as a receiver with a database would serve them.
+# The operators are deliberately the long registered names, because that is what
+# the watch has to lay out.
+TYPES = [
+    ("B738", "BOEING 737-800", "UNITED AIRLINES INC"),
+    ("A320", "AIRBUS A-320", "AMERICAN AIRLINES INC"),
+    ("B739", "BOEING 737-900", "ALASKA AIRLINES INC"),
+    ("A321", "AIRBUS A-321", "DELTA AIR LINES INC"),
+    ("E75L", "EMBRAER 175", "SKYWEST AIRLINES INC"),
+    ("B77W", "BOEING 777-300ER", "UNITED AIRLINES INC"),
+    ("A319", "AIRBUS A-319", "SOUTHWEST AIRLINES CO"),
+    ("CRJ9", "BOMBARDIER Regional Jet CRJ-9", "ENDEAVOR AIR INC"),
+    ("B763", "BOEING 767-300", "FEDERAL EXPRESS CORP"),
+]
 
 # Roughly one aircraft in six, so the helicopter glyph is easy to spot.
 HELICOPTER_SHARE = 6
-HELICOPTER_TYPES = ["EC35", "R44", "AS50", "B06", "S76", "H60"]
+HELICOPTER_TYPES = [
+    ("EC35", "EUROCOPTER EC-135", "STAT MEDEVAC"),
+    ("R44", "ROBINSON R-44", "PRIVATE OWNER"),
+    ("AS50", "AIRBUS HELICOPTERS AS-350", "HELICOPTER SERVICES INC"),
+    ("B06", "BELL 206 JetRanger", "METROPOLITAN POLICE DEPT"),
+    ("S76", "SIKORSKY S-76", "CORPORATE FLIGHT DEPT"),
+    ("H60", "SIKORSKY UH-60 Black Hawk", "UNITED STATES ARMY"),
+]
 HELICOPTER_CALLSIGNS = ["N911MD", "LIFEFL1", "N4RC", "STAR2", "N58PD", "COPTER5"]
 
 
@@ -41,15 +62,19 @@ class Aircraft:
         self.is_helicopter = rng.randrange(HELICOPTER_SHARE) == 0
         if self.is_helicopter:
             self.flight = rng.choice(HELICOPTER_CALLSIGNS)
-            self.type = rng.choice(HELICOPTER_TYPES)
+            self.type, self.desc, self.operator = rng.choice(HELICOPTER_TYPES)
             self.altitude = rng.choice([500, 800, 1200, 1800, 2400])
             self.speed = 60 + rng.randrange(0, 60)
         else:
-            self.type = rng.choice(TYPES)
+            self.type, self.desc, self.operator = rng.choice(TYPES)
             self.altitude = rng.choice(
                 [1200, 2500, 4800, 7500, 11000, 16000, 24000, 31000, 37000, 41000]
             )
             self.speed = 120 + self.altitude / 100.0 + rng.randrange(-30, 30)
+
+        self.year = str(rng.randrange(1998, 2025))
+        # Where the autopilot is taking it, in the 25 ft steps readsb reports.
+        self.selected_altitude = int(round((self.altitude + rng.choice([-6000, 0, 6000])) / 25)) * 25
         self.track = rng.randrange(0, 360)
         self.vertical_rate = rng.choice([0, 0, 0, 640, -640, 1600, -1280])
         self.squawk = "%04d" % rng.randrange(1000, 7777)
@@ -91,6 +116,11 @@ class Aircraft:
             "baro_rate": self.vertical_rate,
             "squawk": self.squawk,
             "category": "A7" if self.is_helicopter else "A3",
+            "desc": self.desc,
+            "ownOp": self.operator,
+            "year": self.year,
+            "nav_altitude_mcp": self.selected_altitude,
+            "type": "adsb_icao",
             "seen": round(random.uniform(0.1, 3.0), 1),
             "seen_pos": round(random.uniform(0.1, 3.0), 1),
             "rssi": round(random.uniform(-30, -3), 1),
