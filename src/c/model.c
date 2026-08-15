@@ -81,6 +81,12 @@ void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_se
   prv_notify();
 }
 
+void model_set_receiver_offset(int16_t east_dam, int16_t north_dam, bool present) {
+  s_feed.receiver_east_dam = east_dam;
+  s_feed.receiver_north_dam = north_dam;
+  s_feed.has_receiver = present;
+}
+
 void model_set_status(FeedStatus status, const char *text) {
   s_feed.status = status;
   s_feed.status_text[0] = '\0';

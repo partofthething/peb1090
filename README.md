@@ -37,10 +37,14 @@ position it has and moves to the phone's own once that arrives:
    time, so on later launches the map is up before anything hits the network.
 
 The bottom left of the screen says which of these you are looking at — nothing
-for a real fix, `RX` for the receiver, `FIX` for a position you typed — and the
-marker in the middle changes from a dot to a little aerial when the centre is
-not you. Worth a glance if you are far from home, because aircraft drawn
-overhead are overhead *the receiver*, not you.
+for a real fix, `RX` for the receiver, `FIX` for a position you typed. The
+marker in the middle says the same thing: a dot is you, a little aerial is the
+receiver, a cross is a spot you typed in.
+
+Wherever the map is centred, the receiver itself is marked with a grey aerial
+once it is somewhere other than the middle. Everything on screen is only there
+because that receiver heard it, so away from home it is worth seeing how far off
+it is — aircraft near the edge of its range are a long way from you.
 
 If your receiver publishes no position of its own, either type one into the
 settings page or tap **Use my current location** there to fill it in from the

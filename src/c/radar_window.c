@@ -187,11 +187,11 @@ static void prv_recompute_layout(void) {
   }
 }
 
-// Where an aircraft lands on screen. Returns false when it is so far outside
-// the map that drawing it would be pointless.
-static bool prv_aircraft_point(const Aircraft *ac, GPoint *out) {
-  int32_t px_e = prv_metres_to_px((int32_t)ac->east_dam * 10);
-  int32_t px_n = prv_metres_to_px((int32_t)ac->north_dam * 10);
+// Where something at a given offset from the centre lands on screen. Returns
+// false when it is so far outside the map that drawing it would be pointless.
+static bool prv_offset_point(int16_t east_dam, int16_t north_dam, GPoint *out) {
+  int32_t px_e = prv_metres_to_px((int32_t)east_dam * 10);
+  int32_t px_n = prv_metres_to_px((int32_t)north_dam * 10);
 
   // Clamp before rotating: an aircraft 300 km away at maximum zoom is millions
   // of pixels off screen, and the rotation multiply would overflow.
@@ -213,6 +213,10 @@ static bool prv_aircraft_point(const Aircraft *ac, GPoint *out) {
 
   GRect visible = grect_inset(s_map_bounds, GEdgeInsets(-GLYPH_TOUCH_SLOP));
   return grect_contains_point(&visible, out);
+}
+
+static bool prv_aircraft_point(const Aircraft *ac, GPoint *out) {
+  return prv_offset_point(ac->east_dam, ac->north_dam, out);
 }
 
 // ---------------------------------------------------------------------------
@@ -267,14 +271,37 @@ static void prv_draw_north_marker(GContext *ctx) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
-// A little aerial, for when the middle of the map is the receiver rather than
-// us: a mast with two rays coming off the top.
-static void prv_draw_antenna(GContext *ctx, GPoint at) {
-  graphics_context_set_stroke_color(ctx, palette_own_position());
+// A little aerial: a mast with two rays coming off the top. Marks the receiver,
+// whether that is the middle of the map or somewhere off across town.
+static void prv_draw_antenna(GContext *ctx, GPoint at, GColor colour) {
+  graphics_context_set_stroke_color(ctx, colour);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_line(ctx, GPoint(at.x, at.y - 5), GPoint(at.x, at.y + 4));
   graphics_draw_line(ctx, GPoint(at.x, at.y - 5), GPoint(at.x - 4, at.y - 1));
   graphics_draw_line(ctx, GPoint(at.x, at.y - 5), GPoint(at.x + 4, at.y - 1));
+}
+
+// The receiver, when the map is centred on something else. Everything you can
+// see is only there because this thing heard it, so it is worth knowing where
+// it is - especially away from home, where it may be miles off.
+static void prv_draw_receiver(GContext *ctx) {
+  FeedSnapshot *feed = model_feed();
+  if (!feed->has_receiver) {
+    return;
+  }
+  // At the centre it is already drawn as the centre marker.
+  if (feed->receiver_east_dam == 0 && feed->receiver_north_dam == 0) {
+    return;
+  }
+
+  GPoint at;
+  if (!prv_offset_point(feed->receiver_east_dam, feed->receiver_north_dam, &at)) {
+    return;
+  }
+
+  graphics_context_set_fill_color(ctx, palette_background());
+  graphics_fill_circle(ctx, at, 4);
+  prv_draw_antenna(ctx, at, palette_receiver());
 }
 
 static void prv_draw_own_position(GContext *ctx) {
@@ -297,11 +324,24 @@ static void prv_draw_own_position(GContext *ctx) {
   graphics_context_set_fill_color(ctx, palette_background());
   graphics_fill_circle(ctx, me, 5);
 
-  if (is_us) {
-    graphics_context_set_fill_color(ctx, palette_own_position());
-    graphics_fill_circle(ctx, me, 3);
-  } else {
-    prv_draw_antenna(ctx, me);
+  // Three different things can be in the middle, and they want telling apart:
+  // a dot is you, an aerial is the receiver, and a cross is a spot someone
+  // typed into the settings page, which is not necessarily either.
+  switch (model_feed()->origin_kind) {
+    case OriginReceiver:
+      prv_draw_antenna(ctx, me, palette_own_position());
+      break;
+    case OriginFixed:
+      graphics_context_set_stroke_color(ctx, palette_own_position());
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_line(ctx, GPoint(me.x - 4, me.y), GPoint(me.x + 4, me.y));
+      graphics_draw_line(ctx, GPoint(me.x, me.y - 4), GPoint(me.x, me.y + 4));
+      break;
+    case OriginGps:
+    default:
+      graphics_context_set_fill_color(ctx, palette_own_position());
+      graphics_fill_circle(ctx, me, 3);
+      break;
   }
 
   graphics_context_set_stroke_color(ctx, palette_own_position());
@@ -624,6 +664,7 @@ static void prv_canvas_update(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
 
   prv_draw_rings(ctx);
+  prv_draw_receiver(ctx);
   prv_draw_aircraft(ctx);
   prv_draw_own_position(ctx);
   prv_draw_north_marker(ctx);

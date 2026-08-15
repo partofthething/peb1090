@@ -85,6 +85,12 @@ GColor palette_own_position(void) {
   return PBL_IF_COLOR_ELSE(GColorWhite, GColorWhite);
 }
 
+// Deliberately neutral, so the receiver marker reads as part of the furniture
+// rather than as another aircraft.
+GColor palette_receiver(void) {
+  return PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite);
+}
+
 GColor palette_highlight(void) {
   return PBL_IF_COLOR_ELSE(GColorWhite, GColorWhite);
 }

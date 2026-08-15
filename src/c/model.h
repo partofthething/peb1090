@@ -179,6 +179,13 @@ typedef struct {
   uint16_t total_seen; // aircraft the server knows about, may exceed `count`
   uint16_t data_age_s; // age of the server snapshot when the phone sent it
   OriginKind origin_kind; // what the centre of the map represents
+
+  // Where the receiver is relative to the centre, so it can be marked on the
+  // map when the centre is you rather than it. Zero when they are the same
+  // place, which is exactly when there is nothing extra to draw.
+  int16_t receiver_east_dam;
+  int16_t receiver_north_dam;
+  bool has_receiver;
   FeedStatus status;
   char status_text[48];
   time_t received_at; // watch clock when this snapshot landed, 0 if never
@@ -195,6 +202,9 @@ void model_save_settings(void);
 void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_seen,
                         uint16_t data_age_s, OriginKind origin_kind);
 void model_set_status(FeedStatus status, const char *text);
+
+// Set before model_set_aircraft, which is what tells the windows to redraw.
+void model_set_receiver_offset(int16_t east_dam, int16_t north_dam, bool present);
 
 // Look an aircraft up by ICAO address so a detail view can follow it across
 // refreshes. Returns NULL once the aircraft drops out of the feed.

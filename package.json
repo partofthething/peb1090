@@ -46,7 +46,9 @@
       "Year",
       "SelAltitude",
       "Rssi",
-      "Source"
+      "Source",
+      "RxEast",
+      "RxNorth"
     ],
     "resources": {
       "media": []

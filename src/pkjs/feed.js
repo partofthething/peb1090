@@ -522,6 +522,7 @@ module.exports = {
   RECORD_SIZE: RECORD_SIZE,
   normaliseBase: normaliseBase,
   candidateUrls: candidateUrls,
+  project: project,
   fetchAircraft: fetchAircraft,
   fetchReceiverPosition: fetchReceiverPosition,
   selectAircraft: selectAircraft,

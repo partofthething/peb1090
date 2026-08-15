@@ -18,4 +18,5 @@ GColor palette_ring_label(void);
 GColor palette_label(void);
 GColor palette_label_shadow(void);
 GColor palette_own_position(void);
+GColor palette_receiver(void);
 GColor palette_highlight(void);

@@ -32,6 +32,12 @@ static void prv_apply_aircraft(DictionaryIterator *iter) {
     return;
   }
 
+  Tuple *rx_east = dict_find(iter, MESSAGE_KEY_RxEast);
+  Tuple *rx_north = dict_find(iter, MESSAGE_KEY_RxNorth);
+  model_set_receiver_offset(rx_east ? rx_east->value->int16 : 0,
+                            rx_north ? rx_north->value->int16 : 0,
+                            rx_east != NULL && rx_north != NULL);
+
   Tuple *total = dict_find(iter, MESSAGE_KEY_TotalSeen);
   Tuple *age = dict_find(iter, MESSAGE_KEY_DataAgeS);
   Tuple *origin = dict_find(iter, MESSAGE_KEY_OriginKind);

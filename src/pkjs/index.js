@@ -129,16 +129,42 @@ function sendDetail(icao) {
   send(message, 'detail');
 }
 
-function sendAircraft(bytes, count, total, dataAge, originKind) {
+// Where the receiver sits relative to the centre of the map, in the same
+// decametre frame as the aircraft. Everything on screen is only there because
+// that receiver heard it, so it is worth marking once the map is centred on you
+// instead of on it.
+function receiverOffset(here) {
+  if (!state.receiver) {
+    return null;
+  }
+  var offset = feed.project(state.receiver, here);
+  if (!offset) {
+    return null;
+  }
+  return {
+    east: Math.max(-32768, Math.min(32767, Math.round(offset.east / 10))),
+    north: Math.max(-32768, Math.min(32767, Math.round(offset.north / 10)))
+  };
+}
+
+function sendAircraft(bytes, count, total, dataAge, here) {
   state.lastStatus = STATUS.ok + '|';
-  send({
+  var message = {
     MsgType: MSG_AIRCRAFT,
     Payload: bytes,
     Count: count,
     TotalSeen: Math.min(total, 65535),
     DataAgeS: Math.min(Math.round(dataAge), 65535),
-    OriginKind: originKind
-  }, 'aircraft');
+    OriginKind: here.kind
+  };
+
+  var offset = receiverOffset(here);
+  if (offset) {
+    message.RxEast = offset.east;
+    message.RxNorth = offset.north;
+  }
+
+  send(message, 'aircraft');
 }
 
 // ---------------------------------------------------------------------------
@@ -272,7 +298,7 @@ function poll() {
       }
     });
 
-    sendAircraft(feed.pack(result.visible), result.visible.length, result.total, age, here.kind);
+    sendAircraft(feed.pack(result.visible), result.visible.length, result.total, age, here);
   }, function (reason, kind) {
     state.fetching = false;
     if (kind === 'noServer') {
@@ -289,6 +315,11 @@ function restartPolling() {
   }
   var interval = Math.max(5, state.settings.refreshSec) * 1000;
   state.timer = setInterval(poll, interval);
+
+  // Asked for up front rather than only when there is no fix to fall back on:
+  // the receiver's position is also what puts its marker on the map, and that
+  // is wanted most when the GPS is working and the centre is you.
+  learnReceiverPosition(poll);
   poll();
 }
 
