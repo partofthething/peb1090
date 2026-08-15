@@ -1,5 +1,6 @@
 #include "detail_window.h"
 
+#include "comm.h"
 #include "palette.h"
 #include "units.h"
 
@@ -18,10 +19,10 @@
 #endif
 
 #define LABEL_FONT FONT_KEY_GOTHIC_14
-#define MAX_ROWS 10
+#define MAX_ROWS 18
 
 typedef struct {
-  char label[8];
+  char label[12];
   char value[40];
 } DetailRow;
 
@@ -48,6 +49,22 @@ static void prv_add_row(const char *label, const char *value) {
   row->value[sizeof(row->value) - 1] = '\0';
 }
 
+static const char *prv_source_name(uint8_t source) {
+  switch (source) {
+    case SourceAdsb:
+      return "ADS-B";
+    case SourceMlat:
+      return "MLAT";
+    case SourceTisb:
+      return "TIS-B";
+    case SourceOther:
+      return "Other";
+    case SourceUnknown:
+    default:
+      return "--";
+  }
+}
+
 // Rebuild the rows from the current snapshot. Called on open and again every
 // time fresh data lands, so an open detail view tracks the aircraft live.
 static void prv_rebuild(void) {
@@ -65,8 +82,21 @@ static void prv_rebuild(void) {
   units_format_ident(s_header, sizeof(s_header), ac);
   s_header_color = palette_altitude(ac->alt_10ft, ac->flags);
 
-  char scratch[28];
+  char scratch[40];
   char value[40];
+
+  // What the phone has told us about this particular aircraft. Absent until the
+  // answer to comm_request_detail() lands, which is why these rows fill in a
+  // moment after the rest rather than with them.
+  const AircraftDetail *extra = model_detail();
+  bool have_extra = (extra->icao == s_icao);
+
+  if (have_extra && extra->desc[0] != '\0') {
+    prv_add_row("MODEL", extra->desc);
+  }
+  if (have_extra && extra->operator_name[0] != '\0') {
+    prv_add_row("OPERATOR", extra->operator_name);
+  }
 
   units_format_altitude(scratch, sizeof(scratch), ac->alt_10ft, ac->flags);
   prv_add_row("ALT", scratch);
@@ -74,6 +104,13 @@ static void prv_rebuild(void) {
   if ((ac->flags & AcFlagVertRateValid) && ac->vert_rate_fpm != 0) {
     snprintf(value, sizeof(value), "%+d fpm", (int)ac->vert_rate_fpm);
     prv_add_row("CLIMB", value);
+  }
+
+  // The altitude dialled into the autopilot, which tells you where a climbing
+  // or descending aircraft is actually headed.
+  if (have_extra && extra->has_selected_alt) {
+    units_format_altitude(scratch, sizeof(scratch), extra->selected_alt_10ft, AcFlagAltValid);
+    prv_add_row("CLEARED", scratch);
   }
 
   if (ac->flags & AcFlagSpeedValid) {
@@ -90,8 +127,9 @@ static void prv_rebuild(void) {
   }
   prv_add_row("TRACK", value);
 
-  units_format_distance(scratch, sizeof(scratch), ac->dist_dam, settings->units);
-  snprintf(value, sizeof(value), "%s at %03d°", scratch, (int)ac->bearing_deg);
+  char distance[16];
+  units_format_distance(distance, sizeof(distance), ac->dist_dam, settings->units);
+  snprintf(value, sizeof(value), "%s at %03d°", distance, (int)ac->bearing_deg);
   prv_add_row("RANGE", value);
 
   units_copy_padded(scratch, sizeof(scratch), ac->reg, AC_REG_LEN);
@@ -100,6 +138,11 @@ static void prv_rebuild(void) {
   units_copy_padded(scratch, sizeof(scratch), ac->type, AC_TYPE_LEN);
   prv_add_row("TYPE", scratch[0] ? scratch : "--");
 
+  if (have_extra && extra->year != 0) {
+    snprintf(value, sizeof(value), "%d", (int)extra->year);
+    prv_add_row("BUILT", value);
+  }
+
   if (ac->flags & AcFlagSquawkValid) {
     snprintf(value, sizeof(value), "%04d", (int)ac->squawk);
     prv_add_row("SQUAWK", value);
@@ -107,6 +150,16 @@ static void prv_rebuild(void) {
 
   snprintf(value, sizeof(value), "%06lX", (unsigned long)ac->icao);
   prv_add_row("ICAO", value);
+
+  // Worth knowing on your own receiver: a multilaterated position is a good
+  // deal rougher than one the aircraft broadcast itself.
+  if (have_extra && extra->source != SourceUnknown) {
+    prv_add_row("SOURCE", prv_source_name(extra->source));
+  }
+  if (have_extra && extra->rssi_dbm != 0) {
+    snprintf(value, sizeof(value), "%d dBm", (int)extra->rssi_dbm);
+    prv_add_row("SIGNAL", value);
+  }
 
   snprintf(value, sizeof(value), "%d.%ds ago", (int)(ac->age_ds / 10), (int)(ac->age_ds % 10));
   prv_add_row("SEEN", value);
@@ -174,6 +227,7 @@ static void prv_window_load(Window *window) {
   scroll_layer_add_child(s_scroll, s_content);
   layer_add_child(root, scroll_layer_get_layer(s_scroll));
 
+  comm_request_detail(s_icao);
   prv_rebuild();
   prv_resize_content();
   model_subscribe(prv_model_updated);

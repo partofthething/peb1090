@@ -67,13 +67,44 @@ typedef enum {
   MsgTypeAircraft = 1,
   MsgTypeConfig = 2,
   MsgTypeStatus = 3,
+  MsgTypeDetail = 4,
 } MsgType;
 
 // ReqType values, watch -> phone.
 typedef enum {
   ReqTypeHello = 1,   // "I am awake, and I can hold this many records"
   ReqTypeRefresh = 2, // "poll the server now"
+  ReqTypeDetail = 3,  // "tell me everything about this one aircraft"
 } ReqType;
+
+// ---------------------------------------------------------------------------
+// The wordy fields - model, operator, and so on - are far too big to carry for
+// every aircraft on the map, and they never change while an aircraft is in the
+// air. So they are asked for one at a time, when a detail view actually opens.
+// ---------------------------------------------------------------------------
+
+#define AC_DESC_LEN 30
+#define AC_OPERATOR_LEN 30
+
+// Where a position came from, out of readsb's `type` field.
+typedef enum {
+  SourceUnknown = 0,
+  SourceAdsb = 1,
+  SourceMlat = 2,  // multilaterated from arrival times, not broadcast
+  SourceTisb = 3,  // rebroadcast ground radar
+  SourceOther = 4,
+} AircraftSource;
+
+typedef struct {
+  uint32_t icao;                     // which aircraft this is about, 0 for none
+  char desc[AC_DESC_LEN];            // "AIRBUS A-330-300"
+  char operator_name[AC_OPERATOR_LEN]; // "DELTA AIR LINES INC"
+  uint16_t year;                     // year built, 0 if unknown
+  int16_t selected_alt_10ft;         // altitude dialled into the autopilot
+  bool has_selected_alt;
+  int8_t rssi_dbm;                   // how well we are hearing it, 0 if unknown
+  uint8_t source;                    // AircraftSource
+} AircraftDetail;
 
 // Status values, phone -> watch. Anything other than StatusOk is shown to the
 // user instead of a stale radar screen.
@@ -155,6 +186,12 @@ void model_set_status(FeedStatus status, const char *text);
 // Look an aircraft up by ICAO address so a detail view can follow it across
 // refreshes. Returns NULL once the aircraft drops out of the feed.
 const Aircraft *model_find(uint32_t icao);
+
+// The wordy fields for whichever aircraft was last asked about. Check `icao`
+// before using it: it is empty until the phone answers.
+const AircraftDetail *model_detail(void);
+void model_set_detail(const AircraftDetail *detail);
+void model_await_detail(uint32_t icao);
 
 // How many records this watch is willing to receive in one message.
 uint8_t model_max_records(void);

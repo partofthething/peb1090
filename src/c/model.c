@@ -76,6 +76,24 @@ void model_set_status(FeedStatus status, const char *text) {
   prv_notify();
 }
 
+static AircraftDetail s_detail;
+
+const AircraftDetail *model_detail(void) {
+  return &s_detail;
+}
+
+void model_set_detail(const AircraftDetail *detail) {
+  s_detail = *detail;
+  prv_notify();
+}
+
+// Forget whatever the last aircraft's details were, so a newly opened view
+// never briefly shows the previous aircraft's model and operator.
+void model_await_detail(uint32_t icao) {
+  s_detail = (AircraftDetail){0};
+  (void)icao;
+}
+
 const Aircraft *model_find(uint32_t icao) {
   for (int i = 0; i < s_feed.count; i++) {
     if (s_feed.aircraft[i].icao == icao) {

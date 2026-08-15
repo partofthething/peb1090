@@ -139,6 +139,18 @@ pebble install --emulator emery
 node tools/render_config.js build/config-page.html
 ```
 
+## What the detail view shows
+
+Tapping an aircraft, or picking one out of the nearest-flights list, gives you
+its model and operator, altitude and climb rate, the altitude dialled into its
+autopilot, speed, track, range and bearing, registration, type, year built,
+squawk, ICAO address, whether the position was broadcast or multilaterated, how
+strongly you are hearing it, and how long ago.
+
+The wordy fields are asked for one aircraft at a time, when you open it, rather
+than being carried for everything on the map — they would not fit otherwise, and
+a Pebble classic has 24K to play with.
+
 ## How it fits together
 
 The phone does the arithmetic and the watch does the drawing.
@@ -190,6 +202,11 @@ binaries for flint or gabbro and so cannot be built for the two newest watches.
 - **The compass in the emulator.** The emery QEMU machine has no magnetometer,
   so heading-up shows `NO COMPASS` there. It works on basalt, and the real
   Pebble Time 2 has the hardware.
-- **Registration and type** only appear if your receiver serves an aircraft
-  database (tar1090 and readsb with `--db-file` do; a bare dump1090 does not).
-  The app falls back to the callsign, then the ICAO hex.
+- **Registration, model, operator and year built** only appear if your receiver
+  serves an aircraft database, which puts `r`, `t`, `desc`, `ownOp` and `year`
+  into `aircraft.json`. Without one the app falls back to the callsign and then
+  the ICAO hex, and the detail view simply leaves those rows out.
+- **No route information.** Origin and destination are not broadcast and are not
+  in `aircraft.json`; tar1090 gets them by asking a third-party API over the
+  internet. This app talks to nothing but your own receiver, so it has no
+  routes to show.

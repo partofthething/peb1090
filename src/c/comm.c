@@ -41,6 +41,43 @@ static void prv_apply_aircraft(DictionaryIterator *iter) {
                      origin ? (OriginKind)origin->value->uint8 : OriginGps);
 }
 
+static void prv_copy_string(char *out, size_t size, Tuple *tuple) {
+  out[0] = '\0';
+  if (tuple) {
+    strncpy(out, tuple->value->cstring, size - 1);
+    out[size - 1] = '\0';
+  }
+}
+
+static void prv_apply_detail(DictionaryIterator *iter) {
+  Tuple *icao = dict_find(iter, MESSAGE_KEY_Icao);
+  if (!icao) {
+    return;
+  }
+
+  AircraftDetail detail = {.icao = icao->value->uint32};
+  prv_copy_string(detail.desc, sizeof(detail.desc), dict_find(iter, MESSAGE_KEY_Desc));
+  prv_copy_string(detail.operator_name, sizeof(detail.operator_name),
+                  dict_find(iter, MESSAGE_KEY_Operator));
+
+  Tuple *year = dict_find(iter, MESSAGE_KEY_Year);
+  detail.year = year ? year->value->uint16 : 0;
+
+  Tuple *selected = dict_find(iter, MESSAGE_KEY_SelAltitude);
+  if (selected) {
+    detail.selected_alt_10ft = selected->value->int16;
+    detail.has_selected_alt = true;
+  }
+
+  Tuple *rssi = dict_find(iter, MESSAGE_KEY_Rssi);
+  detail.rssi_dbm = rssi ? (int8_t)rssi->value->int8 : 0;
+
+  Tuple *source = dict_find(iter, MESSAGE_KEY_Source);
+  detail.source = source ? source->value->uint8 : SourceUnknown;
+
+  model_set_detail(&detail);
+}
+
 static void prv_apply_status(DictionaryIterator *iter) {
   Tuple *status = dict_find(iter, MESSAGE_KEY_Status);
   if (!status) {
@@ -61,6 +98,9 @@ static void prv_inbox_received(DictionaryIterator *iter, void *context) {
       break;
     case MsgTypeStatus:
       prv_apply_status(iter);
+      break;
+    case MsgTypeDetail:
+      prv_apply_detail(iter);
       break;
     case MsgTypeConfig:
       // Only ever applied from an explicit config message: the phone holds the
@@ -130,4 +170,16 @@ void comm_send_hello(void) {
 
 void comm_request_refresh(void) {
   prv_send_request(ReqTypeRefresh);
+}
+
+void comm_request_detail(uint32_t icao) {
+  model_await_detail(icao);
+
+  DictionaryIterator *iter;
+  if (app_message_outbox_begin(&iter) != APP_MSG_OK) {
+    return;
+  }
+  dict_write_uint8(iter, MESSAGE_KEY_ReqType, ReqTypeDetail);
+  dict_write_uint32(iter, MESSAGE_KEY_Icao, icao);
+  app_message_outbox_send();
 }

@@ -19,8 +19,13 @@ var STATUS = {
 var MSG_AIRCRAFT = 1;
 var MSG_CONFIG = 2;
 var MSG_STATUS = 3;
+var MSG_DETAIL = 4;
 var REQ_HELLO = 1;
 var REQ_REFRESH = 2;
+var REQ_DETAIL = 3;
+
+// Mirrors AircraftSource in src/c/model.h.
+var SOURCE = { unknown: 0, adsb: 1, mlat: 2, tisb: 3, other: 4 };
 
 var state = {
   settings: settingsModule.DEFAULTS,
@@ -38,6 +43,7 @@ var state = {
   watchId: null,
   fetching: false,
   fetchStartedAt: 0,
+  entries: {},
   lastStatus: null
 };
 
@@ -74,6 +80,53 @@ function sendStatus(status, detail) {
     Status: status,
     StatusText: detail || ''
   }, 'status');
+}
+
+function sourceCode(entry) {
+  var type = String(entry.type || '');
+  if (type.indexOf('mlat') === 0) {
+    return SOURCE.mlat;
+  }
+  if (type.indexOf('tisb') === 0) {
+    return SOURCE.tisb;
+  }
+  if (type.indexOf('adsb') === 0 || type.indexOf('adsr') === 0) {
+    return SOURCE.adsb;
+  }
+  return type ? SOURCE.other : SOURCE.unknown;
+}
+
+// Everything about one aircraft that is too wordy to carry for all of them.
+// Only ever sent in answer to the watch opening a detail view.
+function sendDetail(icao) {
+  var entry = state.entries[icao];
+  if (!entry) {
+    return;
+  }
+
+  var message = {
+    MsgType: MSG_DETAIL,
+    Icao: icao,
+    Desc: String(entry.desc || '').slice(0, 29),
+    Operator: String(entry.ownOp || '').slice(0, 29),
+    Year: parseInt(entry.year, 10) || 0,
+    Source: sourceCode(entry)
+  };
+
+  // The autopilot's target altitude, rounded to something a person would say.
+  var selected = entry.nav_altitude_mcp;
+  if (selected === undefined) {
+    selected = entry.nav_altitude_fms;
+  }
+  if (typeof selected === 'number' && isFinite(selected)) {
+    message.SelAltitude = Math.round(selected / 100) * 10;
+  }
+
+  if (typeof entry.rssi === 'number' && isFinite(entry.rssi)) {
+    message.Rssi = Math.max(-128, Math.min(127, Math.round(entry.rssi)));
+  }
+
+  send(message, 'detail');
 }
 
 function sendAircraft(bytes, count, total, dataAge, originKind) {
@@ -207,6 +260,18 @@ function poll() {
     var limit = Math.min(state.settings.maxAircraft, state.maxRecords);
     var result = feed.selectAircraft(json, here, state.settings, limit);
     var age = json.now ? Math.max(0, Date.now() / 1000 - json.now) : 0;
+
+    // Keep the raw entries for the aircraft the watch can actually select, so a
+    // detail request can be answered without going back to the server.
+    state.entries = {};
+    result.visible.forEach(function (item) {
+      var hex = String(item.entry.hex || '').replace(/^~/, '');
+      var icao = parseInt(hex, 16);
+      if (icao) {
+        state.entries[icao] = item.entry;
+      }
+    });
+
     sendAircraft(feed.pack(result.visible), result.visible.length, result.total, age, here.kind);
   }, function (reason, kind) {
     state.fetching = false;
@@ -249,6 +314,9 @@ Pebble.addEventListener('appmessage', function (event) {
   }
   if (payload.ReqType === REQ_HELLO || payload.ReqType === REQ_REFRESH) {
     poll();
+  }
+  if (payload.ReqType === REQ_DETAIL && payload.Icao) {
+    sendDetail(payload.Icao);
   }
 });
 

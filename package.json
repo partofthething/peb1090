@@ -39,7 +39,14 @@
       "Units",
       "LabelMode",
       "ReqType",
-      "MaxRecords"
+      "MaxRecords",
+      "Icao",
+      "Desc",
+      "Operator",
+      "Year",
+      "SelAltitude",
+      "Rssi",
+      "Source"
     ],
     "resources": {
       "media": []

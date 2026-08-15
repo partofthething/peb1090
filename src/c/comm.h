@@ -12,3 +12,7 @@ void comm_send_hello(void);
 
 // Ask the phone to poll the server immediately.
 void comm_request_refresh(void);
+
+// Ask the phone for the wordy fields on one aircraft: model, operator, and the
+// rest of what is too big to send for everything on the map.
+void comm_request_detail(uint32_t icao);
