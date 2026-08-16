@@ -1,9 +1,11 @@
 {
   "name": "peb1090",
   "author": "Nick Touran",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "keywords": [
-    "pebble-app"
+    "pebble-app",
+    "tar1090",
+    "ADS-B"
   ],
   "private": true,
   "pebble": {
