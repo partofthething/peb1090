@@ -21,8 +21,14 @@ static void prv_apply_config(DictionaryIterator *iter) {
     changed = true;
   }
 
+  Tuple *theme = dict_find(iter, MESSAGE_KEY_Theme);
+  if (theme && theme->value->uint8 <= ThemeLight) {
+    settings->theme = theme->value->uint8;
+    changed = true;
+  }
+
   if (changed) {
-    model_save_settings();
+    model_settings_changed();
   }
 }
 

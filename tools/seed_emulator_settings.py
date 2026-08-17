@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--lon", type=float, default=None)
     parser.add_argument("--units", default="mi", choices=["mi", "nm", "km"])
     parser.add_argument("--label", default="flight")
+    parser.add_argument("--theme", default="dark", choices=["dark", "light"])
     parser.add_argument("--refresh", type=int, default=5)
     parser.add_argument("--max-aircraft", type=int, default=30)
     parser.add_argument(
@@ -59,6 +60,7 @@ def main():
         "maxAircraft": args.max_aircraft,
         "units": args.units,
         "labelMode": args.label,
+        "theme": args.theme,
         "locationSource": "fixed" if args.lat is not None else "gps",
         "fixedLat": "" if args.lat is None else str(args.lat),
         "fixedLon": "" if args.lon is None else str(args.lon),

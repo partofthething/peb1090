@@ -1,7 +1,7 @@
 {
   "name": "peb1090",
   "author": "Nick Touran",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "keywords": [
     "pebble-app",
     "tar1090",
@@ -40,6 +40,7 @@
       "OriginKind",
       "Units",
       "LabelMode",
+      "Theme",
       "ReqType",
       "MaxRecords",
       "Icao",

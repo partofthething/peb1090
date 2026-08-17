@@ -28,6 +28,7 @@ void model_init(void) {
       .zoom = 3,
       .orientation = OrientationNorthUp,
       .locked_angle = 0,
+      .theme = ThemeDark,
   };
   if (persist_exists(PERSIST_KEY_SETTINGS)) {
     // A blob saved by an older version is shorter than the struct is now; the
@@ -44,6 +45,9 @@ void model_init(void) {
     }
     if (s_settings.orientation > OrientationLocked) {
       s_settings.orientation = OrientationNorthUp;
+    }
+    if (s_settings.theme > ThemeLight) {
+      s_settings.theme = ThemeDark;
     }
   }
 }
@@ -62,6 +66,11 @@ Settings *model_settings(void) {
 
 void model_save_settings(void) {
   persist_write_data(PERSIST_KEY_SETTINGS, &s_settings, sizeof(s_settings));
+}
+
+void model_settings_changed(void) {
+  model_save_settings();
+  prv_notify();
 }
 
 void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_seen,

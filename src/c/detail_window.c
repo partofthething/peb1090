@@ -240,7 +240,7 @@ static void prv_content_update(Layer *layer, GContext *ctx) {
     const DetailRow *row = &s_rows[i];
     bool stacked = prv_row_stacks(row, label_font, value_font, text_width);
 
-    graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite));
+    graphics_context_set_text_color(ctx, palette_label_dim());
     graphics_draw_text(ctx, row->label, label_font,
                        GRect(SIDE_INSET, y + (stacked ? 0 : 2), text_width, ROW_H),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -274,6 +274,9 @@ static void prv_model_updated(void) {
   if (!s_content) {
     return;
   }
+  // The content layer draws text straight onto the window's own background, so
+  // a theme arriving from the phone has to be picked up here as well.
+  window_set_background_color(s_window, palette_background());
   prv_rebuild();
   prv_resize_content();
   layer_mark_dirty(s_content);

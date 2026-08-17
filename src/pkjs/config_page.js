@@ -37,6 +37,10 @@ var SELECTS = {
   locationSource: [
     ['gps', 'Phone GPS, when it has one'],
     ['fixed', 'Always the position below']
+  ],
+  theme: [
+    ['dark', 'Dark - light on black'],
+    ['light', 'Light - dark on white']
   ]
 };
 
@@ -135,6 +139,8 @@ function render(settings, defaults) {
         'Leave blank to probe /data/aircraft.json, /tar1090/data/aircraft.json and friends.') +
       select('refreshSec', 'Refresh', settings.refreshSec)) +
     section('Map',
+      select('theme', 'Theme', settings.theme,
+        'Light is easier to read in bright sunlight.') +
       select('units', 'Units', settings.units) +
       select('labelMode', 'Default label', settings.labelMode,
         'Hold DOWN on the watch to cycle this without coming back here.') +

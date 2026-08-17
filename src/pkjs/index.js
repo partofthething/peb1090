@@ -64,7 +64,8 @@ function sendConfig() {
   send({
     MsgType: MSG_CONFIG,
     Units: settingsModule.unitCode(state.settings),
-    LabelMode: settingsModule.labelCode(state.settings)
+    LabelMode: settingsModule.labelCode(state.settings),
+    Theme: settingsModule.themeCode(state.settings)
   }, 'config');
 }
 

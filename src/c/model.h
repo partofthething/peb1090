@@ -161,12 +161,23 @@ typedef enum {
   OrientationLocked = 2,
 } MapOrientation;
 
+// Which way round the screen is drawn. Dark is the default, and is what an
+// OLED-ish watch wants at night; light trades that for legibility in the sun,
+// which is where a black map with dim range rings gets hard to read.
+typedef enum {
+  ThemeDark = 0,
+  ThemeLight = 1,
+} Theme;
+
 typedef struct {
   uint8_t units;       // DistanceUnits
   uint8_t label_mode;  // LabelMode
   uint8_t zoom;        // index into the zoom table, see radar_window.c
   uint8_t orientation; // MapOrientation
   int32_t locked_angle; // trig angle the map is frozen at, when locked
+  // New fields go on the end: a blob written by an older version is shorter
+  // than the struct is now, and model_init leaves the tail at its defaults.
+  uint8_t theme;       // Theme
 } Settings;
 
 // ---------------------------------------------------------------------------
@@ -197,6 +208,11 @@ void model_deinit(void);
 FeedSnapshot *model_feed(void);
 Settings *model_settings(void);
 void model_save_settings(void);
+
+// Save, and then tell every open window to redraw. Use this when a setting
+// arrives from the phone: unlike the watch's own controls, there is no click
+// handler in the middle of the change that would repaint on its own.
+void model_settings_changed(void);
 
 // Replace the aircraft table from a freshly received payload.
 void model_set_aircraft(const uint8_t *payload, size_t length, uint16_t total_seen,

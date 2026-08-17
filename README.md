@@ -89,9 +89,11 @@ top right. The top left counts the aircraft on screen; the bottom left is how
 stale the picture is.
 
 Colour follows altitude, warm on the deck through to violet at the top of the
-sky, roughly the way tar1090 does it. On the black and white watches altitude
-splits the traffic into solid glyphs below the transition altitude and hollow
-ones above it.
+sky, roughly the way tar1090 does it. In light mode the ramp walks the same
+hues, but through amber and olive rather than yellow and lime, so that every
+band still reads against white. On the black and white watches altitude splits
+the traffic into solid glyphs below the transition altitude and hollow ones
+above it.
 
 Helicopters are drawn as crossed rotor blades instead of an arrowhead, again
 following tar1090. They are picked out by ADS-B emitter category A7, falling
@@ -104,10 +106,13 @@ running off the screen.
 
 ## Settings
 
-Everything except units and the default label lives on the phone; the watch only
-needs enough to draw.
+Everything except the theme, units and the default label lives on the phone; the
+watch only needs enough to draw.
 
 - **Server URL**, **Data path**, **Refresh** — where the data comes from and how often.
+- **Theme** — dark, or light for reading the map in sunlight. Light keeps the
+  same warm-to-cool altitude ramp but darkens it enough to hold up against
+  white, and inverts the chrome. Changing it repaints the watch straight away.
 - **Units** — statute miles, nautical miles or kilometres.
 - **Default label** — flight number, altitude, ground speed, distance, type,
   registration, flight number and altitude, or nothing.
@@ -192,7 +197,8 @@ src/c/radar_window.c   the map: projection, rings, glyphs, labels, touch, compas
 src/c/detail_window.c  one aircraft, following it live by ICAO address
 src/c/list_window.c    nearest flights, for picking without a touchscreen
 src/c/units.c      distances, altitudes, callsign padding
-src/c/palette.c    altitude colours, and the black-and-white fallback
+src/c/palette.c    every colour the app draws with: altitude bands, light and
+                   dark themes, and the black-and-white fallback
 src/pkjs/index.js       polling, location, and talking to the watch
 src/pkjs/feed.js        fetch, project, filter, pack
 src/pkjs/origin.js      which position the map is centred on, and why

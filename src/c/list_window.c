@@ -12,6 +12,14 @@ static uint16_t prv_num_rows(MenuLayer *menu, uint16_t section, void *context) {
   return count > 0 ? count : 1;
 }
 
+// Re-read on every update, not just on load, so a theme sent from the phone
+// lands on a list that is already open.
+static void prv_apply_theme(void) {
+  window_set_background_color(s_window, palette_background());
+  menu_layer_set_normal_colors(s_menu, palette_background(), palette_label());
+  menu_layer_set_highlight_colors(s_menu, palette_selection(), palette_selection_label());
+}
+
 static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   FeedSnapshot *feed = model_feed();
   if (feed->count == 0) {
@@ -49,6 +57,7 @@ static void prv_select_row(MenuLayer *menu, MenuIndex *index, void *context) {
 
 static void prv_model_updated(void) {
   if (s_menu) {
+    prv_apply_theme();
     menu_layer_reload_data(s_menu);
   }
 }
@@ -63,10 +72,7 @@ static void prv_window_load(Window *window) {
                                .select_click = prv_select_row,
                            });
   menu_layer_set_click_config_onto_window(s_menu, window);
-#if defined(PBL_COLOR)
-  menu_layer_set_normal_colors(s_menu, GColorBlack, GColorWhite);
-  menu_layer_set_highlight_colors(s_menu, GColorCobaltBlue, GColorWhite);
-#endif
+  prv_apply_theme();
   layer_add_child(root, menu_layer_get_layer(s_menu));
   model_subscribe(prv_model_updated);
 }
