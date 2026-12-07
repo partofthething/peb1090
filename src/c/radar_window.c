@@ -57,14 +57,31 @@ static const uint16_t s_ring_step_tenths[] = {5, 10, 20, 50, 100, 250, 500, 1000
 #if PBL_DISPLAY_WIDTH >= 200
 static const GPathInfo s_plane_path_info = {
     .num_points = 4, .points = (GPoint[]){{0, -7}, {5, 5}, {0, 3}, {-5, 5}}};
-#define ROTOR_RADIUS 7
+#define ROTOR_RADIUS 6
 #define ROTOR_STROKE 2
+#define ROTOR_NOSE_REACH 4
+#define ROTOR_NOSE_HALF_WIDTH 2
 #else
 static const GPathInfo s_plane_path_info = {
     .num_points = 4, .points = (GPoint[]){{0, -5}, {4, 4}, {0, 2}, {-4, 4}}};
 #define ROTOR_RADIUS 5
 #define ROTOR_STROKE 1
+#define ROTOR_NOSE_REACH 3
+#define ROTOR_NOSE_HALF_WIDTH 2
 #endif
+
+// How far the cleared space around a rotorcraft has to reach: past the nose,
+// with a pixel to spare.
+#define ROTOR_CLEAR_RADIUS (ROTOR_RADIUS + ROTOR_NOSE_REACH + 1)
+
+// The nose that gives the rotor a direction: the crossed blades alone are
+// symmetric, so on their own they say nothing about which way round the
+// aircraft is pointing. Drawn pointing up and rotated with the track.
+static const GPathInfo s_rotor_nose_path_info = {
+    .num_points = 3,
+    .points = (GPoint[]){{0, -(ROTOR_RADIUS + ROTOR_NOSE_REACH)},
+                         {ROTOR_NOSE_HALF_WIDTH, 0},
+                         {-ROTOR_NOSE_HALF_WIDTH, 0}}};
 
 // ---------------------------------------------------------------------------
 // Window state
@@ -73,6 +90,7 @@ static const GPathInfo s_plane_path_info = {
 static Window *s_window;
 static Layer *s_canvas;
 static GPath *s_plane_path;
+static GPath *s_rotor_nose_path;
 
 // Recomputed by prv_recompute_layout() whenever zoom, orientation or bounds
 // change, so drawing and hit-testing always agree on where an aircraft is.
@@ -413,7 +431,9 @@ static bool prv_claim_label_space(GRect box) {
 
 // Helicopters get crossed rotor blades rather than an arrowhead, the way
 // tar1090 draws them: you can pick one out of the traffic at a glance, which is
-// most of the point of noticing a helicopter at all.
+// most of the point of noticing a helicopter at all. The blades alone are
+// symmetric, so a solid nose along the track is what says which way round it
+// is going.
 static void prv_draw_rotor(GContext *ctx, GPoint at, int32_t angle, GColor color) {
   graphics_context_set_stroke_color(ctx, color);
   graphics_context_set_stroke_width(ctx, ROTOR_STROKE);
@@ -425,6 +445,11 @@ static void prv_draw_rotor(GContext *ctx, GPoint at, int32_t angle, GColor color
     blade += TRIG_MAX_ANGLE / 4;
   }
   graphics_context_set_stroke_width(ctx, 1);
+
+  gpath_rotate_to(s_rotor_nose_path, angle);
+  gpath_move_to(s_rotor_nose_path, at);
+  graphics_context_set_fill_color(ctx, color);
+  gpath_draw_filled(ctx, s_rotor_nose_path);
 }
 
 static void prv_draw_glyph(GContext *ctx, const Aircraft *ac, GPoint at) {
@@ -434,9 +459,10 @@ static void prv_draw_glyph(GContext *ctx, const Aircraft *ac, GPoint at) {
 
 #if !defined(PBL_COLOR)
   // With only two inks the range rings are as bright as the traffic, so clear a
-  // little space around each aircraft to keep the two apart.
+  // little space around each aircraft to keep the two apart. The rotorcraft
+  // glyph, nose and all, reaches further than the arrowhead, so it clears more.
   graphics_context_set_fill_color(ctx, palette_background());
-  graphics_fill_circle(ctx, at, 6);
+  graphics_fill_circle(ctx, at, (ac->flags & AcFlagRotorcraft) ? ROTOR_CLEAR_RADIUS : 6);
 #endif
 
   if (ac->flags & AcFlagRotorcraft) {
@@ -838,6 +864,7 @@ static void prv_window_load(Window *window) {
   layer_add_child(root, s_canvas);
 
   s_plane_path = gpath_create(&s_plane_path_info);
+  s_rotor_nose_path = gpath_create(&s_rotor_nose_path_info);
   prv_recompute_layout();
   model_subscribe(prv_model_updated);
 }
@@ -845,6 +872,7 @@ static void prv_window_load(Window *window) {
 static void prv_window_unload(Window *window) {
   model_unsubscribe(prv_model_updated);
   gpath_destroy(s_plane_path);
+  gpath_destroy(s_rotor_nose_path);
   layer_destroy(s_canvas);
   s_canvas = NULL;
   window_destroy(s_window);

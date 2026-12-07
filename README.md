@@ -96,7 +96,9 @@ the traffic into solid glyphs below the transition altitude and hollow ones
 above it.
 
 Helicopters are drawn as crossed rotor blades instead of an arrowhead, again
-following tar1090. They are picked out by ADS-B emitter category A7, falling
+following tar1090, with a nose along their track: the crossed blades alone are
+symmetric and say nothing about direction, so the nose is what shows which way
+round they are going. They are picked out by ADS-B emitter category A7, falling
 back to a list of common ICAO type designators for the ones that transmit no
 category — which needs your receiver to have an aircraft database.
 
